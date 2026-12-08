@@ -1,0 +1,49 @@
+# ============ CẤU HÌNH APPTUVI ============
+# Sửa file này bằng Notepad. Giữ nguyên thụt lề (dấu cách) ở đầu dòng.
+
+channel_name: "@TuViMoiNgay"        # hiện ở cảnh cuối video, để "" nếu không muốn
+
+output_dir: output                  # nơi lưu video
+database: data/apptuvi.db
+
+video:
+  style: thay                       # thay = "Thầy tử vi" hoạt hình nhép miệng + phụ đề | cosmic = đồ họa vũ trụ
+  fps: 30
+  music_gain: 0.25                  # độ lớn nhạc nền so với giọng (0.15 – 0.5)
+  sfx: true                         # tiếng "ting" chuyển mục, "vút" chuyển câu, trống khi công bố
+  sfx_gain: 0.5                     # độ lớn hiệu ứng âm thanh
+  workers: 0                        # số luồng dựng hình, 0 = tự động
+  keep_work: false                  # true = giữ file tạm để kiểm tra
+
+tts:
+  engine: vieneu                    # vieneu | silent (silent = không giọng, để chạy thử)
+  mode: v3turbo                     # v3turbo (chuẩn) | v3nano (máy yếu)
+  voice: "Thiền Tâm Đức"            # xem danh sách: python run.py voices
+  ref_audio: ""                     # muốn nhân bản giọng riêng: đường dẫn file wav 3–8 giây
+
+llm:                                # AI viết lại câu chữ cho đa dạng (không bắt buộc)
+  provider: none                    # none | gemini | openai | anthropic
+  model: ""                         # để trống = mặc định của từng bên
+  api_key_env: LLM_API_KEY          # tên biến môi trường chứa API key
+  api_key: ""                       # hoặc dán key trực tiếp ở đây (không khuyến khích)
+
+trends:
+  enabled: true
+  queries: ["tử vi", "con giáp", "tử vi hôm nay", "tử vi tuổi"]
+
+plan:                               # mỗi ngày làm những video nào
+  day_today: true                   # "Tử vi hôm nay 12 con giáp" – đăng buổi sáng/trưa
+  day_tomorrow: true                # "Tử vi ngày mai" – đăng buổi tối
+  trending_tuoi: 2                  # số video "Tử vi tuổi X tháng này" theo con giáp đang hot
+
+schedule:
+  produce_at: "04:30"               # giờ tự làm video mỗi ngày
+  golden_hours: ["06:45", "11:45", "19:30", "21:15"]   # giờ vàng đăng bài (giờ máy tính)
+  window_minutes: 45                # quá giờ vàng bao lâu thì bỏ qua khung đó
+
+tiktok:
+  enabled: true
+  profile_dir: chrome_profiles/tiktok_main   # profile Chrome riêng cho tool, đăng nhập 1 lần
+  headless: false                   # false = thấy cửa sổ Chrome khi đăng (khuyên dùng)
+  mode: post                        # post = đăng luôn | draft = lưu nháp để tự duyệt
+  ai_label: true                    # bật nhãn "Nội dung do AI tạo"

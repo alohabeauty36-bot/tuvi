@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+output/*
+!output/.keep
+logs/*
+!logs/.keep
+data/
+chrome_profiles/
+*.tmp.mp4
+*_work/
+.env

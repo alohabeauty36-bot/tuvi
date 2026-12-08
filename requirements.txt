@@ -1,0 +1,8 @@
+vieneu>=3.8
+numpy
+pillow>=10.0
+pyyaml
+requests
+soxr
+imageio-ffmpeg
+playwright>=1.45

@@ -1,0 +1,224 @@
+"""Đăng video lên TikTok qua TikTok Studio (web), dùng một Chrome profile riêng đã đăng nhập sẵn.
+
+- Phần mềm KHÔNG lưu mật khẩu. Bạn đăng nhập 1 lần bằng lệnh `python run.py login`,
+  phiên đăng nhập được giữ trong thư mục profile.
+- Giao diện TikTok thay đổi thường xuyên: các bộ chọn (selector) gom ở SEL/TEXTS bên dưới để dễ sửa.
+"""
+import logging
+import random
+import time
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload?from=webapp"
+LOGIN_URL = "https://www.tiktok.com/login"
+
+SEL = {
+    "file_input": 'input[type="file"]',
+    "caption": 'div[contenteditable="true"]',
+    "post_btn": 'button[data-e2e="post_video_button"]',
+    "switch": "[role='switch'], input[type='checkbox']",
+}
+TEXTS = {
+    "uploaded": ["Đã tải lên", "Uploaded"],
+    "post_now": ["Đăng ngay", "Post now"],
+    "success": ["Video của bạn đã được đăng", "Your video has been uploaded", "Quản lý bài đăng", "Manage posts"],
+    "show_more": ["Hiển thị thêm", "Show more", "Cài đặt nâng cao", "Advanced settings"],
+    "ai_label": ["Nội dung do AI tạo", "AI-generated content"],
+    "ai_confirm": ["Bật", "Turn on"],
+    "draft": ["Lưu bản nháp", "Save draft"],
+    "login_markers": ["Đăng nhập vào TikTok", "Log in to TikTok"],
+}
+
+
+class NotLoggedIn(Exception):
+    pass
+
+
+def _sleep(a=0.6, b=1.6):
+    time.sleep(random.uniform(a, b))
+
+
+def _open(profile_dir, headless=False):
+    from playwright.sync_api import sync_playwright
+    pw = sync_playwright().start()
+    Path(profile_dir).mkdir(parents=True, exist_ok=True)
+    kw = dict(user_data_dir=str(Path(profile_dir).resolve()), headless=headless, no_viewport=True,
+              locale="vi-VN", args=["--start-maximized"])
+    try:
+        ctx = pw.chromium.launch_persistent_context(channel="chrome", **kw)  # dùng Chrome đã cài trên máy
+    except Exception as e:
+        log.warning("Không mở được Chrome (%s), thử Chromium của Playwright...", e)
+        ctx = pw.chromium.launch_persistent_context(**kw)
+    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+    page.set_default_timeout(30000)
+    return pw, ctx, page
+
+
+def _close(pw, ctx):
+    try:
+        ctx.close()
+    finally:
+        pw.stop()
+
+
+def _visible_text(page, texts, timeout=0):
+    for t in texts:
+        loc = page.get_by_text(t, exact=False).first
+        try:
+            if timeout:
+                loc.wait_for(state="visible", timeout=timeout)
+                return loc
+            if loc.count() and loc.is_visible():
+                return loc
+        except Exception:
+            pass
+    return None
+
+
+def _click_button_text(page, texts):
+    for t in texts:
+        loc = page.get_by_role("button", name=t).first
+        try:
+            if loc.count() and loc.is_visible() and loc.is_enabled():
+                loc.click()
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def login(profile_dir):
+    pw, ctx, page = _open(profile_dir, headless=False)
+    try:
+        page.goto(LOGIN_URL)
+        print("\n>>> Cửa sổ Chrome đã mở. Hãy đăng nhập TikTok (QR/điện thoại/email) như bình thường.")
+        input(">>> Đăng nhập xong thì quay lại đây và nhấn Enter... ")
+        ok = is_logged_in(page)
+        print("Đăng nhập OK, phiên đã được lưu." if ok else "Chưa thấy đăng nhập thành công, hãy thử lại.")
+        return ok
+    finally:
+        _close(pw, ctx)
+
+
+def is_logged_in(page):
+    page.goto(UPLOAD_URL, wait_until="domcontentloaded")
+    _sleep(3, 5)
+    if "login" in page.url:
+        return False
+    try:
+        page.locator(SEL["file_input"]).first.wait_for(state="attached", timeout=20000)
+        return True
+    except Exception:
+        return False
+
+
+def _set_ai_label(page):
+    for t in TEXTS["show_more"]:
+        loc = page.get_by_text(t, exact=True).first
+        try:
+            if loc.count() and loc.is_visible():
+                loc.click()
+                _sleep()
+                break
+        except Exception:
+            pass
+    for t in TEXTS["ai_label"]:
+        label = page.get_by_text(t, exact=False).first
+        try:
+            if not label.count():
+                continue
+            label.scroll_into_view_if_needed()
+            box = label.locator(f"xpath=ancestor::div[.//*[@role='switch'] or .//input[@type='checkbox']][1]")
+            sw = box.locator(SEL["switch"]).first
+            state = sw.get_attribute("aria-checked")
+            if state is None:
+                try:
+                    state = "true" if sw.is_checked() else "false"
+                except Exception:
+                    state = "false"
+            if state != "true":
+                sw.click()
+                _sleep()
+                _click_button_text(page, TEXTS["ai_confirm"])
+            log.info("Đã bật nhãn 'Nội dung do AI tạo'")
+            return True
+        except Exception as e:
+            log.debug("AI label: %s", e)
+    log.warning("Không tìm thấy công tắc 'Nội dung do AI tạo' (TikTok có thể đã đổi giao diện).")
+    return False
+
+
+def upload(video_path, caption, hashtags, profile_dir, headless=False, mode="post", ai_label=True,
+           shots_dir="logs", wait_upload_s=600):
+    """Đăng 1 video. mode='post' đăng luôn, mode='draft' lưu nháp. Trả về (ok, thông báo)."""
+    video_path = str(Path(video_path).resolve())
+    pw, ctx, page = _open(profile_dir, headless=headless)
+    try:
+        page.goto(UPLOAD_URL, wait_until="domcontentloaded")
+        _sleep(3, 5)
+        if "login" in page.url or _visible_text(page, TEXTS["login_markers"]):
+            raise NotLoggedIn("Chưa đăng nhập TikTok. Chạy: python run.py login")
+
+        page.locator(SEL["file_input"]).first.wait_for(state="attached", timeout=60000)
+        page.locator(SEL["file_input"]).first.set_input_files(video_path)
+        log.info("Đang tải video lên TikTok...")
+
+        editor = page.locator(SEL["caption"]).first
+        editor.wait_for(state="visible", timeout=120000)
+        _sleep(2, 3)
+        editor.click()
+        page.keyboard.press("Control+A")
+        page.keyboard.press("Backspace")
+        page.keyboard.type(caption, delay=random.randint(25, 60))
+        for tag in hashtags:
+            page.keyboard.type(" " + tag, delay=random.randint(40, 80))
+            _sleep(1.2, 2.0)
+            page.keyboard.type(" ")
+        _sleep()
+
+        if ai_label:
+            _set_ai_label(page)
+
+        btn = page.locator(SEL["post_btn"]).first
+        t0 = time.time()
+        while time.time() - t0 < wait_upload_s:
+            try:
+                if btn.is_visible() and btn.is_enabled() and btn.get_attribute("aria-disabled") != "true" \
+                        and btn.get_attribute("data-disabled") != "true":
+                    if _visible_text(page, TEXTS["uploaded"]) or time.time() - t0 > 90:
+                        break
+            except Exception:
+                pass
+            time.sleep(2)
+        else:
+            raise TimeoutError("Hết thời gian chờ TikTok xử lý video")
+        _sleep(2, 4)
+
+        if mode == "draft":
+            if not _click_button_text(page, TEXTS["draft"]):
+                raise RuntimeError("Không thấy nút Lưu bản nháp")
+        else:
+            btn.click()
+        log.info("Đã bấm %s, chờ xác nhận...", "Lưu nháp" if mode == "draft" else "Đăng")
+
+        t0 = time.time()
+        while time.time() - t0 < 180:
+            if mode != "draft":
+                _click_button_text(page, TEXTS["post_now"])
+            if "/tiktokstudio/content" in page.url or _visible_text(page, TEXTS["success"]):
+                return True, "Đăng thành công"
+            time.sleep(2)
+        raise TimeoutError("Không thấy xác nhận đăng thành công")
+    except Exception as e:
+        try:
+            Path(shots_dir).mkdir(parents=True, exist_ok=True)
+            shot = Path(shots_dir) / f"tiktok_loi_{int(time.time())}.png"
+            page.screenshot(path=str(shot), full_page=True)
+            log.error("Lỗi đăng TikTok: %s (ảnh chụp: %s)", e, shot)
+        except Exception:
+            log.error("Lỗi đăng TikTok: %s", e)
+        return False, str(e)
+    finally:
+        _close(pw, ctx)
