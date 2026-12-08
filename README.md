@@ -17,30 +17,42 @@ Mỗi ngày phần mềm làm các loại video sau (chỉnh trong `config.yaml`
 
 ---
 
-## 1. Cài đặt (làm 1 lần)
+## 1. Cách dùng: chỉ bấm 1 file
 
-1. Cài **Python 3.11** từ python.org. Khi cài, **tick vào "Add Python to PATH"**.
-2. Máy cần có **Google Chrome**.
-3. Giải nén thư mục `AppTuVi` vào một chỗ cố định, ví dụ `D:\AppTuVi`.
-4. Bấm đúp **`1_cai_dat.bat`**. Phần mềm sẽ tự tạo môi trường và cài thư viện, mất 5–10 phút.
-   - Lần đầu làm video, VieNeu-TTS sẽ tự tải model (vài trăm MB) từ Hugging Face.
-   - VieNeu-TTS v3 Turbo chạy bằng CPU, không cần card NVIDIA.
+Giải nén (hoặc `git clone`) thư mục vào một chỗ cố định, ví dụ `D:\AppTuVi`. Máy cần có **Google Chrome**.
 
-## 2. Đăng nhập TikTok (làm 1 lần)
+Sau đó bấm đúp **`AppTuVi.bat`**. Thế là xong.
 
-Bấm đúp **`2_dang_nhap_tiktok.bat`**. Một cửa sổ Chrome **riêng của tool** sẽ mở ra:
+**Lần đầu bấm**, file sẽ tự làm hết:
+1. Nếu máy chưa có Python, tự cài Python 3.11 (bằng winget có sẵn trong Windows 10/11).
+2. Tự tạo môi trường riêng và cài thư viện, mất 5–10 phút.
+3. Mở một cửa sổ Chrome **riêng của tool** để bạn đăng nhập TikTok (QR, điện thoại hoặc email). Đăng nhập xong thì quay lại cửa sổ đen và nhấn **Enter**.
 
-- Đăng nhập TikTok như bình thường (QR, điện thoại hoặc email).
-- Đăng nhập xong thì quay lại cửa sổ đen và nhấn **Enter**.
+**Các lần sau**, file hiện menu:
 
-Phiên đăng nhập được lưu trong thư mục `chrome_profiles/tiktok_main`. **Phần mềm không lưu mật khẩu.**
-Profile này tách riêng với Chrome bạn dùng hằng ngày. Đừng mở profile này ở chỗ khác khi tool đang chạy.
+```
+  1. Chạy tự động: làm video + đăng TikTok giờ vàng  [mặc định]
+  2. Làm thử 1 video ngay bây giờ
+  3. Xem hàng đợi video
+  4. Đăng nhập lại TikTok
+  5. Bật / tắt tự chạy khi mở máy tính
+  6. Thoát
+```
 
-## 3. Làm thử 1 video
+Không chọn gì thì sau 15 giây file tự chạy mục 1. Chọn **mục 5** một lần để tool tự khởi động mỗi khi bật máy (khi đó tool bỏ qua menu, chạy thẳng chế độ tự động).
 
-Bấm đúp **`3_lam_thu_video.bat`**. Video sẽ nằm trong `output/thu_cong/`.
+Khi chạy tự động, mỗi ngày phần mềm sẽ:
+- Lúc `produce_at` (mặc định 04:30): tìm chủ đề hot và làm video.
+- Ở mỗi giờ vàng (mặc định 06:45, 11:45, 19:30, 21:15): đăng video phù hợp nhất trong hàng đợi.
 
-Các lệnh khác (mở cửa sổ lệnh trong thư mục rồi gõ `.venv\Scripts\activate` trước):
+Máy phải bật và **không ở chế độ ngủ (Sleep)** vào giờ đăng. Lần đầu làm video, VieNeu-TTS sẽ tự tải model (vài trăm MB). Model chạy bằng CPU, không cần card NVIDIA.
+
+Phiên đăng nhập TikTok được lưu trong `chrome_profiles/tiktok_main`. **Phần mềm không lưu mật khẩu.**
+Profile này tách riêng với Chrome bạn dùng hằng ngày.
+
+### Lệnh nâng cao (không bắt buộc)
+
+Mở cửa sổ lệnh trong thư mục, gõ `.venv\Scripts\activate`, rồi:
 
 ```
 python run.py voices                              # xem danh sách giọng đọc
@@ -50,23 +62,12 @@ python run.py make ngay --label "NGÀY MAI"
 python run.py make thang --chi Ngo --month 2027-01   # tuổi Ngọ tháng 1/2027
 python run.py make thang --chi Ti --month 2027-02    # Ti = Tỵ, Ty = Tý
 python run.py produce                             # làm cả lô hôm nay
-python run.py list                                # xem hàng đợi đăng
 python run.py post --id 3                         # đăng ngay video số 3
 ```
 
 Mã con giáp: `Ty` (Tý), `Suu`, `Dan`, `Mao`, `Thin`, `Ti` (Tỵ), `Ngo`, `Mui`, `Than`, `Dau`, `Tuat`, `Hoi`.
 
-## 4. Chạy tự động
-
-Bấm đúp **`4_chay_tu_dong.bat`** và để cửa sổ chạy. Mỗi ngày phần mềm sẽ:
-
-- Lúc `produce_at` (mặc định 04:30): tìm chủ đề hot và làm video.
-- Ở mỗi giờ vàng (mặc định 06:45, 11:45, 19:30, 21:15): đăng video phù hợp nhất trong hàng đợi.
-
-Muốn tool tự chạy khi bật máy: nhấn `Win + R`, gõ `shell:startup`, rồi tạo shortcut của `4_chay_tu_dong.bat` vào thư mục vừa mở.
-Máy phải bật và **không ở chế độ ngủ (Sleep)** vào giờ đăng.
-
-## 5. Cấu hình (`config.yaml`)
+## 2. Cấu hình (`config.yaml`)
 
 | Mục | Ý nghĩa |
 |---|---|
@@ -81,7 +82,7 @@ Máy phải bật và **không ở chế độ ngủ (Sleep)** vào giờ đăng
 | `tiktok.mode` | `post` = đăng luôn, `draft` = lưu nháp để bạn tự duyệt rồi bấm đăng |
 | `channel_name` | Tên kênh hiện ở cuối video |
 
-## 6. Lưu ý quan trọng
+## 3. Lưu ý quan trọng
 
 - **Nên chạy `tiktok.mode: draft` trong 1–2 tuần đầu.** Vào TikTok xem lại từng video trước khi đăng, vì nội dung tử vi là để tham khảo và giải trí, bạn chịu trách nhiệm với nội dung đăng lên kênh.
 - **Giao diện TikTok Studio thay đổi thường xuyên.** Nếu đăng lỗi, xem ảnh chụp màn hình trong `logs/` và file `logs/apptuvi.log`. Các bộ chọn nút bấm nằm ở đầu file `tuvi/tiktok.py` (mục `SEL` và `TEXTS`) để dễ sửa.
@@ -89,10 +90,11 @@ Máy phải bật và **không ở chế độ ngủ (Sleep)** vào giờ đăng
 - **Nhãn AI:** tool cố bật "Nội dung do AI tạo" vì video dùng giọng AI. Nếu TikTok đổi giao diện khiến tool không bật được, log sẽ báo và bạn bật tay.
 - **Tránh nội dung lặp:** các nền tảng hạn chế phân phối với video na ná nhau. Nên bật `llm` để câu chữ đa dạng hơn, thỉnh thoảng đổi giọng và màu sắc, và tự quay thêm video thật xen kẽ.
 
-## 7. Cấu trúc thư mục
+## 4. Cấu trúc thư mục
 
 ```
 AppTuVi/
+  AppTuVi.bat         BẤM FILE NÀY
   run.py              lệnh chính
   config.yaml         cấu hình
   tuvi/amlich.py      âm lịch Việt Nam (thuật toán Hồ Ngọc Đức, múi giờ +7)
