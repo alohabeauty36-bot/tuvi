@@ -18,10 +18,10 @@ MIN_LEN = {"intro": 4.5, "cards": 6.5, "quote": 6.0, "aspect": 5.0, "ranking": 6
 LEAD, TAIL = 0.4, 0.7
 
 
-def make_video(script: dict, tts: audio.TTS, out_path: Path, vcfg: dict, channel=""):
+def make_video(script: dict, tts: audio.TTS, out_path: Path, vcfg: dict, channel="", voice=None):
     if vcfg.get("style", "thay") == "thay" and script.get("beats"):
-        return make_video_thay(script, tts, out_path, vcfg)
-    return make_video_cosmic(script, tts, out_path, vcfg, channel)
+        return make_video_thay(script, tts, out_path, vcfg, voice)
+    return make_video_cosmic(script, tts, out_path, vcfg, channel, voice)
 
 
 def _finish(work, files, wav, out_path, vcfg):
@@ -48,7 +48,7 @@ def _workdir(script, out_path):
     return work
 
 
-def make_video_thay(script, tts, out_path, vcfg):
+def make_video_thay(script, tts, out_path, vcfg, voice=None):
     """Kiểu 'Thầy tử vi': nhân vật nhép miệng theo giọng + phụ đề theo từng câu."""
     from . import thay
     t0 = time.time()
@@ -61,7 +61,7 @@ def make_video_thay(script, tts, out_path, vcfg):
     t = 0.3
     for i, b in enumerate(beats):
         log.info("TTS đoạn %d/%d", i + 1, len(beats))
-        v = tts.synth(b["text"])
+        v = tts.synth(b["text"], voice)
         voices.append(v)
         starts.append(t)
         vlens.append(len(v) / audio.SR)
@@ -103,7 +103,7 @@ def make_video_thay(script, tts, out_path, vcfg):
     return out_path, total
 
 
-def make_video_cosmic(script: dict, tts: audio.TTS, out_path: Path, vcfg: dict, channel=""):
+def make_video_cosmic(script: dict, tts: audio.TTS, out_path: Path, vcfg: dict, channel="", voice=None):
     t0 = time.time()
     fps = int(vcfg.get("fps", 30))
     out_path = Path(out_path)
@@ -116,7 +116,7 @@ def make_video_cosmic(script: dict, tts: audio.TTS, out_path: Path, vcfg: dict, 
     voices, lengths = [], []
     for i, sc in enumerate(script["scenes"]):
         log.info("TTS cảnh %d/%d", i + 1, len(script["scenes"]))
-        v = tts.synth(sc.get("voice", "")) if sc.get("voice") else np.zeros(0, np.float32)
+        v = tts.synth(sc.get("voice", ""), voice) if sc.get("voice") else np.zeros(0, np.float32)
         voices.append(v)
         L = max(MIN_LEN.get(sc["type"], 5.0), len(v) / audio.SR + LEAD + TAIL)
         lengths.append(round(L * fps) / fps)

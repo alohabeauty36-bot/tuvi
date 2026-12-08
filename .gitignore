@@ -10,3 +10,4 @@ chrome_profiles/
 *.tmp.mp4
 *_work/
 .env
+accounts.yaml

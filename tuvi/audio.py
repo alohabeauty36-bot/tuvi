@@ -44,12 +44,27 @@ class TTS:
     def voices(self):
         return self.tts.list_preset_voices() if self.tts else []
 
-    def synth(self, text: str) -> np.ndarray:
+    def _voice_id(self, voice):
+        """voice có thể là tên giọng có sẵn hoặc đường dẫn file ghi âm để nhân bản giọng."""
+        if not voice:
+            return self.voice
+        if str(voice).lower().endswith((".wav", ".mp3", ".flac", ".m4a")):
+            if not hasattr(self, "_cloned"):
+                self._cloned = {}
+            if voice not in self._cloned:
+                vid = f"giong_{len(self._cloned) + 1}"
+                self.tts.add_voice(vid, voice)
+                self._cloned[voice] = vid
+            return self._cloned[voice]
+        return voice
+
+    def synth(self, text: str, voice=None) -> np.ndarray:
         """Trả về mono float32 ở 48 kHz."""
         text = prepare_voice(text)
         if self.engine == "silent":
             return np.zeros(int(SR * max(1.5, len(text) / 15)), np.float32)
-        kw = {"voice": self.voice} if self.voice else {}
+        vid = self._voice_id(voice)
+        kw = {"voice": vid} if vid else {}
         wav = np.asarray(self.tts.infer(text, **kw), np.float32).reshape(-1)
         return resample(wav, self.sr, SR)
 

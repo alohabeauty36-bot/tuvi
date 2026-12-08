@@ -6,7 +6,7 @@ title AppTuVi - Video tu vi tu dong
 
 rem =====================================================================
 rem  AppTuVi - chi can bam dup file nay.
-rem  Lan dau: tu cai Python, thu vien, dang nhap TikTok.
+rem  Lan dau: tu cai Python, thu vien, dien danh sach tai khoan, dang nhap TikTok.
 rem  Cac lan sau: hien menu, sau 15 giay tu chay che do tu dong.
 rem =====================================================================
 
@@ -59,11 +59,24 @@ if errorlevel 1 goto :fail
 copy /y requirements.txt ".venv\req_installed.txt" >nul
 
 :have_libs
-rem ---------- 3. Dang nhap TikTok lan dau ----------
-if exist "chrome_profiles\tiktok_main\Default" goto :ready
+rem ---------- 3. Danh sach tai khoan TikTok ----------
+if exist "accounts.yaml" goto :have_accounts
+copy /y accounts.example.yaml accounts.yaml >nul
 echo.
-echo [Cai dat 3/3] Dang nhap TikTok lan dau.
-"%VPY%" run.py login
+echo [Cai dat 3/3] Dien danh sach tai khoan TikTok vao file vua mo trong Notepad.
+echo Moi tai khoan 1 khoi "- name: ...". Co proxy thi dien vao dong proxy.
+echo Luu file bang Ctrl+S roi DONG Notepad de tiep tuc.
+start /wait notepad accounts.yaml
+
+:have_accounts
+rem Dang nhap lan luot cac tai khoan chua dang nhap
+"%VPY%" run.py login --missing
+if not errorlevel 1 goto :ready
+echo.
+echo File accounts.yaml co loi, xem dong bao loi o tren. Hay sua lai cho dung mau.
+pause
+start /wait notepad accounts.yaml
+goto :have_accounts
 
 :ready
 if /i "%~1"=="auto" goto :serve
@@ -75,22 +88,28 @@ echo ==========================================================
 echo                 APPTUVI - VIDEO TU VI TU DONG
 echo ==========================================================
 echo.
+"%VPY%" run.py accounts 2>nul
+echo.
 echo   1. Chay tu dong: lam video + dang TikTok gio vang  [mac dinh]
 echo   2. Lam thu 1 video ngay bay gio
 echo   3. Xem hang doi video
-echo   4. Dang nhap lai TikTok
-echo   5. Bat / tat tu chay khi mo may tinh
-echo   6. Thoat
+echo   4. Sua danh sach tai khoan / proxy
+echo   5. Dang nhap lai 1 tai khoan TikTok
+echo   6. Kiem tra proxy
+echo   7. Bat / tat tu chay khi mo may tinh
+echo   8. Thoat
 echo.
 echo   Khong chon gi thi sau 15 giay se tu chay muc 1.
 echo.
-choice /c 123456 /t 15 /d 1 /n /m "  Chon so: "
+choice /c 12345678 /t 15 /d 1 /n /m "  Chon so: "
 set "SEL=%errorlevel%"
 if "%SEL%"=="1" goto :serve
 if "%SEL%"=="2" goto :make
 if "%SEL%"=="3" goto :list
-if "%SEL%"=="4" goto :login
-if "%SEL%"=="5" goto :autostart
+if "%SEL%"=="4" goto :edit_accounts
+if "%SEL%"=="5" goto :login
+if "%SEL%"=="6" goto :proxytest
+if "%SEL%"=="7" goto :autostart
 exit /b 0
 
 :serve
@@ -113,8 +132,17 @@ goto :menu
 pause
 goto :menu
 
+:edit_accounts
+start /wait notepad accounts.yaml
+goto :have_accounts
+
 :login
 "%VPY%" run.py login
+pause
+goto :menu
+
+:proxytest
+"%VPY%" run.py proxy-test
 pause
 goto :menu
 

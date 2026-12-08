@@ -40,12 +40,14 @@ def _sleep(a=0.6, b=1.6):
     time.sleep(random.uniform(a, b))
 
 
-def _open(profile_dir, headless=False):
+def _open(profile_dir, headless=False, proxy=None):
     from playwright.sync_api import sync_playwright
     pw = sync_playwright().start()
     Path(profile_dir).mkdir(parents=True, exist_ok=True)
     kw = dict(user_data_dir=str(Path(profile_dir).resolve()), headless=headless, no_viewport=True,
               locale="vi-VN", args=["--start-maximized"])
+    if proxy:
+        kw["proxy"] = proxy
     try:
         ctx = pw.chromium.launch_persistent_context(channel="chrome", **kw)  # dùng Chrome đã cài trên máy
     except Exception as e:
@@ -89,11 +91,12 @@ def _click_button_text(page, texts):
     return False
 
 
-def login(profile_dir):
-    pw, ctx, page = _open(profile_dir, headless=False)
+def login(profile_dir, proxy=None, name=""):
+    pw, ctx, page = _open(profile_dir, headless=False, proxy=proxy)
     try:
         page.goto(LOGIN_URL)
-        print("\n>>> Cửa sổ Chrome đã mở. Hãy đăng nhập TikTok (QR/điện thoại/email) như bình thường.")
+        print(f"\n>>> Cửa sổ Chrome của tài khoản [{name}] đã mở. Hãy đăng nhập ĐÚNG tài khoản TikTok này"
+              " (QR/điện thoại/email) như bình thường.")
         input(">>> Đăng nhập xong thì quay lại đây và nhấn Enter... ")
         ok = is_logged_in(page)
         print("Đăng nhập OK, phiên đã được lưu." if ok else "Chưa thấy đăng nhập thành công, hãy thử lại.")
@@ -151,10 +154,10 @@ def _set_ai_label(page):
 
 
 def upload(video_path, caption, hashtags, profile_dir, headless=False, mode="post", ai_label=True,
-           shots_dir="logs", wait_upload_s=600):
+           shots_dir="logs", wait_upload_s=600, proxy=None):
     """Đăng 1 video. mode='post' đăng luôn, mode='draft' lưu nháp. Trả về (ok, thông báo)."""
     video_path = str(Path(video_path).resolve())
-    pw, ctx, page = _open(profile_dir, headless=headless)
+    pw, ctx, page = _open(profile_dir, headless=headless, proxy=proxy)
     try:
         page.goto(UPLOAD_URL, wait_until="domcontentloaded")
         _sleep(3, 5)

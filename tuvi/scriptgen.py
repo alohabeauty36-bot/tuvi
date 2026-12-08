@@ -135,8 +135,8 @@ def rel_word(a, b):
 
 
 # ------------------------------------------------------------------ kịch bản THÁNG
-def build_month_script(chi: int, year: int, month: int, channel=""):
-    rnd = random.Random(f"{chi}-{year}-{month}")
+def build_month_script(chi: int, year: int, month: int, channel="", salt=""):
+    rnd = random.Random(f"{chi}-{year}-{month}-{salt}")
     X = CHI[chi]
     score, segs = month_score(chi, year, month)
     tone = _tone(score)
@@ -281,8 +281,8 @@ def build_month_script(chi: int, year: int, month: int, channel=""):
 
 
 # ------------------------------------------------------------------ kịch bản NGÀY
-def build_day_script(d: dt.date, label="HÔM NAY", channel=""):
-    rnd = random.Random(f"day-{d.isoformat()}")
+def build_day_script(d: dt.date, label="HÔM NAY", channel="", salt=""):
+    rnd = random.Random(f"day-{d.isoformat()}-{salt}")
     info = day_info(d)
     dc = info["day_chi"]
     lab = label.lower()

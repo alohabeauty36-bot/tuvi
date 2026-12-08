@@ -38,12 +38,11 @@ plan:                               # mỗi ngày làm những video nào
 
 schedule:
   produce_at: "04:30"               # giờ tự làm video mỗi ngày
-  golden_hours: ["06:45", "11:45", "19:30", "21:15"]   # giờ vàng đăng bài (giờ máy tính)
+  golden_hours: ["06:45", "11:45", "19:30", "21:15"]   # giờ mặc định nếu tài khoản không ghi golden_hours
   window_minutes: 45                # quá giờ vàng bao lâu thì bỏ qua khung đó
 
-tiktok:
-  enabled: true
-  profile_dir: chrome_profiles/tiktok_main   # profile Chrome riêng cho tool, đăng nhập 1 lần
+tiktok:                             # cài đặt chung; từng tài khoản (giờ đăng, proxy, giọng...) nằm trong accounts.yaml
+  enabled: true                     # false = chỉ làm video, không đăng
   headless: false                   # false = thấy cửa sổ Chrome khi đăng (khuyên dùng)
-  mode: post                        # post = đăng luôn | draft = lưu nháp để tự duyệt
+  mode: post                        # mặc định nếu tài khoản không ghi mode
   ai_label: true                    # bật nhãn "Nội dung do AI tạo"

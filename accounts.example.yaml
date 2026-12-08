@@ -1,0 +1,81 @@
+# ================= DANH SÁCH TÀI KHOẢN TIKTOK =================
+# Sửa file này bằng Notepad. Giữ nguyên thụt lề (dấu cách) đầu dòng, KHÔNG dùng phím Tab.
+# Muốn thêm tài khoản: copy nguyên một khối "- name: ..." rồi sửa. Tối đa nên 5 tài khoản.
+# Muốn tạm tắt một tài khoản: đổi enabled: true thành enabled: false
+#
+# name         Tên gọi tùy ý: chữ KHÔNG DẤU, số, _ hoặc - (ví dụ kenh1, tuvi_ngo). Mỗi tên = 1 Chrome profile riêng.
+# channel_name Tên kênh hiện ở cuối video (kiểu cosmic).
+# proxy        Để "" nếu không dùng. Các dạng được chấp nhận:
+#                "http://user:matkhau@1.2.3.4:8080"
+#                "1.2.3.4:8080:user:matkhau"
+#                "1.2.3.4:8080"                 (proxy không mật khẩu)
+#                "socks5://1.2.3.4:1080"        (SOCKS5 chỉ dùng được loại KHÔNG mật khẩu)
+# golden_hours Giờ đăng, PHẢI để trong ngoặc kép. Nên lệch nhau giữa các tài khoản 15–25 phút.
+# content      Loại video tài khoản này đăng:
+#                ngay_homnay = Tử vi hôm nay 12 con giáp (đăng sáng/trưa)
+#                ngay_mai    = Tử vi ngày mai (đăng tối)
+#                tuoi        = Tử vi tuổi X tháng này (mỗi tài khoản nhận con giáp KHÁC nhau)
+# tuoi_count   Số video "tuổi X" mỗi ngày.
+# voice        Giọng đọc VieNeu (xem: menu > Lệnh nâng cao, hoặc python run.py voices),
+#              hoặc đường dẫn file ghi âm 3–8 giây để nhân bản giọng, ví dụ "D:/giong/giong_cua_toi.wav"
+# style        thay = Thầy tử vi hoạt hình | cosmic = đồ họa vũ trụ
+# mode         post = đăng luôn | draft = lưu nháp để tự duyệt
+#
+# Mỗi tài khoản nên khác nhau (giọng, kiểu video, giờ đăng, loại nội dung).
+# Đăng y hệt một video lên nhiều tài khoản sẽ bị TikTok coi là nội dung trùng lặp / spam.
+
+accounts:
+  - name: kenh1
+    enabled: true
+    channel_name: "@TuViMoiNgay"
+    proxy: ""
+    golden_hours: ["06:45", "11:45", "19:30", "21:15"]
+    content: [ngay_homnay, ngay_mai, tuoi]
+    tuoi_count: 2
+    voice: "Thiền Tâm Đức"
+    style: thay
+    mode: draft
+
+  - name: kenh2
+    enabled: true
+    channel_name: "@TuVi12ConGiap"
+    proxy: ""
+    golden_hours: ["07:10", "12:10", "20:00", "21:40"]
+    content: [ngay_homnay, tuoi]
+    tuoi_count: 2
+    voice: "Thiện Minh"
+    style: cosmic
+    mode: draft
+
+  - name: kenh3
+    enabled: true
+    channel_name: "@ThayTuVi"
+    proxy: ""
+    golden_hours: ["07:35", "12:35", "20:25", "22:05"]
+    content: [ngay_mai, tuoi]
+    tuoi_count: 2
+    voice: "Thanh Bình"
+    style: thay
+    mode: draft
+
+  # - name: kenh4
+  #   enabled: true
+  #   channel_name: "@TenKenh4"
+  #   proxy: "1.2.3.4:8080:user:matkhau"
+  #   golden_hours: ["08:00", "13:00", "20:50", "22:30"]
+  #   content: [tuoi]
+  #   tuoi_count: 3
+  #   voice: "Thiền Tâm Đức"
+  #   style: cosmic
+  #   mode: draft
+
+  # - name: kenh5
+  #   enabled: true
+  #   channel_name: "@TenKenh5"
+  #   proxy: ""
+  #   golden_hours: ["08:25", "13:25", "21:15", "22:55"]
+  #   content: [tuoi]
+  #   tuoi_count: 3
+  #   voice: "Thiện Minh"
+  #   style: thay
+  #   mode: draft
