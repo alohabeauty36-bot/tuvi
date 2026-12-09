@@ -114,7 +114,7 @@ Scheduler (server.py) → core.tick() mỗi ~30 giây khi bật "Tự động"
 Phần mềm **không lưu mật khẩu TikTok**: người dùng tự đăng nhập trong cửa sổ Chrome, phần mềm chỉ giữ profile.
 
 ### Cấu hình (config.yaml → data/settings.yaml)
-`channel_name`, `video{style, fps, music_gain, sfx, sfx_gain, workers, keep_work}`, `cta{enabled, button, lines[]}` (dùng `{lich}` = "mỗi ngày"/"mỗi tháng"), `tts{engine, mode, voice, ref_audio}`, `llm{provider, model, api_key_env, api_key, effort}`, `agent{enabled, script_model, trend_model, web_search, max_searches, trend_cache_hours, monthly_budget_usd}`, `trends{enabled, queries}`, `plan{...}`, `schedule{produce_at, golden_hours, window_minutes}`, `tiktok{enabled, headless, mode, ai_label}`.
+`channel_name`, `video{style, fps, music_gain, sfx, sfx_gain, workers, keep_work}`, `cta{enabled, button, lines[]}` (dùng `{lich}` = "mỗi ngày"/"mỗi tháng"), `tts{engine, mode, voice, ref_audio}`, `llm{provider, model, api_key_env, api_key, effort}`, `agent{enabled, script_model, trend_model, web_search, max_searches, trend_cache_hours, monthly_budget_usd}`, `trends{enabled, queries}`, `plan{...}`, `schedule{produce_at, golden_hours, window_minutes}`, `tiktok{enabled, headless, mode, ai_label}`, `storage{delete_posted, delete_after_hours}`.
 Tài khoản (`ACCOUNT_KEYS` trong core.py): `name, enabled, channel_name, proxy, golden_hours, content[ngay_homnay|ngay_mai|tuoi], tuoi_count, voice, style, mode(post|draft), cta[]`.
 YAML đọc `06:45` không có ngoặc thành số (405) → accounts.py tự đổi lại thành "06:45".
 
@@ -162,6 +162,7 @@ Route bắt mọi `/api/*` không tồn tại trả 404 kèm lời nhắn "khở
   - Ngân sách tháng `monthly_budget_usd` (mặc định 5): tính từ `usage` thật (giá trong `PRICES`, web search 0,01 USD/lượt), vượt thì agent tự dừng, dùng kịch bản gốc.
   - Không dùng server-side fallbacks; Claude từ chối hoặc lỗi gì cũng dùng kịch bản gốc.
   - Chưa thử với API Claude thật (sandbox không có key), đã thử bằng máy chủ giả lập trả về đúng định dạng Messages API.
+- **Dọn ổ đĩa** (người dùng yêu cầu 12/2026: "các video đã đăng xóa trong vòng 24h"): `core.cleanup_posted()` xóa file .mp4 (và ảnh thu nhỏ `data/thumbs/<id>.jpg`, thư mục trống) của video có status `posted` khi `posted_at` đã quá `storage.delete_after_hours` (mặc định 24, 0 = xóa ngay). Chỉ xóa file nằm trong `output_dir`. Không xóa video ready/failed/expired/saved. Dòng trong DB giữ lại để xem lịch sử. Chạy bởi luồng `cleanup_loop` trong server.py mỗi 15 phút (cả khi tắt "Tự động"). Ô cài đặt nằm trong mục "Đăng TikTok".
 - Câu CTA chèn sau AI, mỗi video chọn ngẫu nhiên một câu (seed theo `script["key"]`).
 - Cập nhật: UpdateWatcher so `code_fingerprint()` (đường dẫn + mtime + dung lượng các file .py/.html/.js/.css + requirements/config/bat) mỗi 30 giây. Đổi thì khởi động lại khi rảnh. Tự cập nhật từ GitHub mỗi `check_hours` (mặc định 6) nếu bật.
 

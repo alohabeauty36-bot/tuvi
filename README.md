@@ -129,6 +129,6 @@ AppTuVi/
   tuvi/web/           trang quản trị (máy chủ + giao diện)
   tuvi/updater.py     tự cập nhật từ GitHub
   assets/             font (giấy phép OFL), emoji (Noto Emoji, OFL)
-  output/             video đã làm
+  output/             video đã làm (video đã đăng được tự xóa sau 24 giờ, đổi trong Cài đặt > Đăng TikTok)
   logs/               nhật ký, ảnh chụp lỗi
 ```

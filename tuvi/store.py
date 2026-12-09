@@ -101,6 +101,12 @@ class Store:
                         (day, now().isoformat(), json.dumps(report, ensure_ascii=False, default=str)[:20000]))
         self.db.commit()
 
+    def posted_before(self, cutoff):
+        """Video đã đăng thành công trước thời điểm cutoff (để xóa file cho nhẹ ổ đĩa)."""
+        return self.db.execute("SELECT id, path, title, account, posted_at FROM videos WHERE status='posted' "
+                               "AND posted_at IS NOT NULL AND posted_at <= ? AND path IS NOT NULL AND path != ''",
+                               (cutoff.isoformat(),)).fetchall()
+
     def listing(self, limit=30):
         return self.db.execute("SELECT id, account, kind, title, status, not_before, expires_at, posted_at, error "
                                "FROM videos ORDER BY id DESC LIMIT ?", (limit,)).fetchall()

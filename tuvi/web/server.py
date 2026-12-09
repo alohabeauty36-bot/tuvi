@@ -139,6 +139,19 @@ class Scheduler:
 SCHED = Scheduler()
 
 
+def cleanup_loop():
+    """Mỗi 15 phút xóa file video đã đăng quá hạn giữ (chạy cả khi đang tắt chế độ tự động)."""
+    st = None
+    while True:
+        try:
+            c = core.load_cfg()
+            st = st or core.get_store(c)
+            core.cleanup_posted(c, st)
+        except Exception:
+            log.exception("Lỗi khi dọn video đã đăng")
+        time.sleep(15 * 60)
+
+
 # ------------------------------------------------------------------ tự cập nhật
 class UpdateWatcher:
     """- Có ai git pull bằng tay -> tự khởi động lại để chạy code mới.
@@ -746,12 +759,19 @@ def api_llm_test(p: dict = Body(...)):
 @app.put("/api/settings")
 def api_settings_save(new: dict = Body(...)):
     c = cfg()
-    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "agent"):
+    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "agent", "storage"):
         if isinstance(new.get(sec), dict):
             c.setdefault(sec, {}).update(new[sec])
     if isinstance(new.get("cta"), dict):
         c["cta"]["lines"] = _cta_lines(new["cta"].get("lines"))
         c["cta"]["button"] = str(c["cta"].get("button") or "").strip()[:16]
+    if isinstance(new.get("storage"), dict):
+        sg = c["storage"]
+        sg["delete_posted"] = bool(sg.get("delete_posted", True))
+        try:
+            sg["delete_after_hours"] = max(0, min(720, float(sg.get("delete_after_hours", 24))))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Số giờ giữ video đã đăng không hợp lệ.")
     if isinstance(new.get("agent"), dict):
         ag = c["agent"]
         ids = [m["id"] for m in agent.SCRIPT_MODELS]
@@ -1001,6 +1021,7 @@ def main():
     UPD.started_sha = updater.head_sha()
     UPD.started_fp = updater.code_fingerprint()
     threading.Thread(target=UPD.loop, daemon=True, name="updater").start()
+    threading.Thread(target=cleanup_loop, daemon=True, name="cleanup").start()
     for noisy in ("uvicorn.access",):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     if a.auto or core.load_state().get("autorun"):

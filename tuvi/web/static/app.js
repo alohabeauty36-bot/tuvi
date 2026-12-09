@@ -770,7 +770,7 @@ async function pageTrends(v) {
 async function pageSettings(v) {
   const { settings: s, voices, llm_models: llmModels, agent: ag, agent_usage: agU, agent_script_models: agSM, agent_trend_models: agTM } = await api("/api/settings");
   const o = JSON.parse(JSON.stringify(s));
-  ["video", "tts", "llm", "trends", "schedule", "tiktok", "cta"].forEach((k) => o[k] = o[k] || {});
+  ["video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "storage"].forEach((k) => o[k] = o[k] || {});
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="tr"></span><span>${label}</span></label>`;
   const row = (title, help, ctl) => `<div class="srow"><div class="lab"><b>${title}</b><span>${help}</span></div><div>${ctl}</div></div>`;
   const vopts = voices.map((x) => `<option value="${h(x.id)}" ${x.id === o.tts.voice ? "selected" : ""}>${h(x.id)} – ${h(x.desc)}</option>`).join("");
@@ -805,6 +805,7 @@ async function pageSettings(v) {
       ${row("Cho phép đăng", "Tắt nếu chỉ muốn phần mềm làm video, bạn tự đăng tay.", sw("kOn", o.tiktok.enabled !== false, "Bật"))}
       ${row("Hiện cửa sổ Chrome khi đăng", "Nên bật. TikTok dễ chặn khi Chrome chạy ẩn.", sw("kShow", !o.tiktok.headless, "Bật"))}
       ${row("Gắn nhãn nội dung AI", "Video dùng giọng AI nên gắn nhãn theo quy định của TikTok.", sw("kAi", o.tiktok.ai_label !== false, "Bật"))}
+      ${row("Tự xóa video đã đăng", "Cho nhẹ ổ đĩa. Chỉ xóa file video đã đăng thành công, sau số giờ bên dưới. Video chờ đăng hoặc đăng lỗi luôn được giữ. Lịch sử đăng vẫn còn.", `${sw("gDel", o.storage.delete_posted !== false, "Bật")}<div class="row" style="margin-top:10px"><span class="muted">Xóa sau</span><input type="number" class="input" id="gHours" min="0" max="720" value="${o.storage.delete_after_hours ?? 24}" style="max-width:110px"><span class="muted">giờ (0 = xóa ngay)</span></div>`)}
     </section>
     <section class="panel sec" id="s-agent"><div class="panel-h"><h2>Agent AI Claude</h2><span class="sub">Tìm trend + viết kịch bản</span></div>
       ${row("Bật agent", "Claude tự tìm trend tử vi trên web mỗi sáng rồi viết kịch bản bắt trend cho từng video. Ngày tháng, can chi vẫn do phần mềm tính, Claude chỉ viết lời. Dùng API key Claude ở mục “AI viết lại câu chữ” bên dưới.", sw("aOn", ag.enabled, "Bật") + `<div class="help" id="aKeyWarn"></div>`)}
@@ -940,6 +941,7 @@ async function pageSettings(v) {
       video: { style: segVal("vStyle"), music_gain: +$("#vMusic").value, sfx: $("#vSfx").checked, sfx_gain: +$("#vSfxGain").value, workers: +$("#vWorkers").value },
       schedule: { produce_at: $("#pAt").value, window_minutes: +$("#pWin").value, golden_hours: list($("#pHours").value) },
       tiktok: { enabled: $("#kOn").checked, headless: !$("#kShow").checked, ai_label: $("#kAi").checked },
+      storage: { delete_posted: $("#gDel").checked, delete_after_hours: +$("#gHours").value },
       llm: { provider: $("#lProv").value, model: llmModel, api_key: $("#lKey").value },
       trends: { enabled: $("#rOn").checked, queries: list($("#rQ").value) },
       agent: { enabled: $("#aOn").checked, script_model: agScript, trend_model: agTrend, web_search: $("#aWeb").checked, max_searches: +$("#aMax").value, trend_cache_hours: +$("#aCache").value, monthly_budget_usd: +$("#aBudget").value },

@@ -380,6 +380,57 @@ def post_row(cfg, st, row, acc):
     return ok
 
 
+# ------------------------------------------------------------------ dọn ổ đĩa
+def _fmt_size(n):
+    return f"{n / 1024 ** 3:.2f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.1f} MB"
+
+
+def cleanup_posted(cfg, st, now=None):
+    """Xóa file video ĐÃ ĐĂNG THÀNH CÔNG sau `storage.delete_after_hours` giờ (mặc định 24).
+
+    Chỉ xóa video có trạng thái 'posted' (TikTok đã nhận). Video chờ đăng, lỗi, hết hạn, lưu riêng
+    đều giữ nguyên. Dòng trong lịch sử vẫn giữ, giao diện hiện "File video đã bị xóa".
+    Chỉ xóa file nằm trong thư mục output (an toàn nếu đường dẫn lạ). Trả về (số file, số byte).
+    """
+    sc = cfg.get("storage", {}) or {}
+    if not sc.get("delete_posted", True):
+        return 0, 0
+    try:
+        hours = max(0.0, float(sc.get("delete_after_hours", 24)))
+    except (TypeError, ValueError):
+        hours = 24.0
+    out_root = (ROOT / cfg.get("output_dir", "output")).resolve()
+    cutoff = (now or dt.datetime.now()) - dt.timedelta(hours=hours)
+    count, freed = 0, 0
+    for r in st.posted_before(cutoff):
+        p = Path(r["path"])
+        try:
+            rp = p.resolve()
+        except OSError:
+            continue
+        if out_root not in rp.parents or not rp.is_file():
+            continue
+        try:
+            size = rp.stat().st_size
+            rp.unlink()
+        except OSError as e:  # file đang bị mở (vd. đang xem trên trang quản trị) -> lần sau xóa
+            log.debug("Chưa xóa được %s: %s", rp, e)
+            continue
+        (ROOT / "data" / "thumbs" / f"{r['id']}.jpg").unlink(missing_ok=True)
+        count, freed = count + 1, freed + size
+        # xóa thư mục trống (output/<ngày>/<tài khoản>/), không đụng tới thư mục output gốc
+        d = rp.parent
+        while d != out_root and out_root in d.parents:
+            try:
+                d.rmdir()
+            except OSError:
+                break
+            d = d.parent
+    if count:
+        log.info("Dọn ổ đĩa: đã xóa %d video đã đăng hơn %g giờ, giải phóng %s.", count, hours, _fmt_size(freed))
+    return count, freed
+
+
 def tick(cfg, st, now=None):
     """Một nhịp của chế độ tự động: làm video khi tới giờ, đăng video khi tới giờ vàng."""
     sch = cfg.get("schedule", {})
