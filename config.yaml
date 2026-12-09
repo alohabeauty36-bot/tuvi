@@ -36,6 +36,15 @@ llm:                                # AI viết lại câu chữ cho đa dạng 
   api_key_env: LLM_API_KEY          # tên biến môi trường chứa API key
   api_key: ""                       # hoặc dán key trực tiếp ở đây (không khuyến khích)
 
+agent:                              # Agent AI Claude: tự tìm trend trên web + tự viết kịch bản (dùng API key Claude ở mục llm)
+  enabled: false
+  script_model: claude-sonnet-5-5   # claude-haiku-5-5 (rẻ nhất) | claude-sonnet-5-5 (khuyên dùng) | claude-opus-5-5
+  trend_model: claude-haiku-5-5     # tìm trend là việc nhẹ -> Haiku cho rẻ
+  web_search: true                  # cho Claude tìm web (0,01 USD mỗi lượt tìm)
+  max_searches: 3                   # số lượt tìm web tối đa mỗi lần quét trend
+  trend_cache_hours: 12             # dùng lại kết quả trend trong bao nhiêu giờ
+  monthly_budget_usd: 5             # tiêu quá số này trong tháng thì tự ngừng gọi Claude (0 = không giới hạn)
+
 trends:
   enabled: true
   queries: ["tử vi", "con giáp", "tử vi hôm nay", "tử vi tuổi"]

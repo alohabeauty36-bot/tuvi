@@ -37,6 +37,7 @@ Phần mềm Python chạy trên **Windows** của người dùng. Nó tự làm
 pip install -r requirements.txt && playwright install chromium
 python -m tuvi.web --no-browser          # trang quản trị ở 127.0.0.1:8686
 python run.py check                      # các lệnh CLI xem đầu file run.py
+python run.py ai-trends --force          # thử agent Claude tìm trend (cần API key)
 ```
 - Không có VieNeu thì đặt `tts.engine: silent` (trong `data/settings.yaml`) để dựng video giọng câm.
 - Mở Chrome có giao diện trên Linux: `xvfb-run -a python -m tuvi.web --no-browser`.
@@ -66,6 +67,8 @@ tuvi/trends.py         Quét tin/gợi ý/Trends, pick_chi() chọn con giáp ho
 tuvi/scriptgen.py      build_day_script(), build_month_script() → dict có "scenes" (kiểu Vũ trụ) và "beats" (kiểu Thầy)
 tuvi/cta.py            Chèn đoạn kêu gọi theo dõi cuối video (chạy SAU llm.polish để AI không sửa)
 tuvi/llm.py            AI viết lại câu chữ: gemini | openai | anthropic. CLAUDE_MODELS, effort "low", test()
+tuvi/agent.py          Agent AI Claude (SDK `anthropic`): find_trends() (Haiku + web_search, cache data/ai_trends.json),
+                       write_script() (viết lại beats theo trend, prompt caching), usage_summary() (data/ai_usage.json)
 tuvi/audio.py          TTS (VieNeu, giọng có sẵn hoặc nhân bản từ file), nhạc nền tự tổng hợp, ducking, SFX ting/whoosh/drum
 tuvi/composer.py       make_video(): kịch bản → TTS từng đoạn → âm thanh → hình → ffmpeg ghép
 tuvi/thay.py           Kiểu "Thầy tử vi": vẽ nhân vật, miệng theo RMS giọng, chớp mắt, gật/lắc đầu theo tone,
@@ -84,7 +87,8 @@ tuvi/web/static/       index.html, app.css, app.js (SPA thuần, không framewor
 ```
 Scheduler (server.py) → core.tick() mỗi ~30 giây khi bật "Tự động"
   ├─ tới schedule.produce_at → core.produce(): với mỗi tài khoản → account_jobs() → scriptgen
-  │     → core.build_and_render(): llm.polish(style=…) → cta.apply() → composer.make_video() → store.add_video()
+  │     (nếu bật agent: agent.find_trends() dùng cache → agent.boost_report() cộng điểm con giáp hot)
+  │     → core.build_and_render(): agent.write_script() HOẶC llm.polish(style=…) → cta.apply() → composer.make_video() → store.add_video()
   └─ tới giờ vàng của tài khoản (trong window_minutes) → store.next_ready() → core.post_row() → tiktok.upload()
 ```
 
@@ -110,7 +114,7 @@ Scheduler (server.py) → core.tick() mỗi ~30 giây khi bật "Tự động"
 Phần mềm **không lưu mật khẩu TikTok**: người dùng tự đăng nhập trong cửa sổ Chrome, phần mềm chỉ giữ profile.
 
 ### Cấu hình (config.yaml → data/settings.yaml)
-`channel_name`, `video{style, fps, music_gain, sfx, sfx_gain, workers, keep_work}`, `cta{enabled, button, lines[]}` (dùng `{lich}` = "mỗi ngày"/"mỗi tháng"), `tts{engine, mode, voice, ref_audio}`, `llm{provider, model, api_key_env, api_key, effort}`, `trends{enabled, queries}`, `plan{...}`, `schedule{produce_at, golden_hours, window_minutes}`, `tiktok{enabled, headless, mode, ai_label}`.
+`channel_name`, `video{style, fps, music_gain, sfx, sfx_gain, workers, keep_work}`, `cta{enabled, button, lines[]}` (dùng `{lich}` = "mỗi ngày"/"mỗi tháng"), `tts{engine, mode, voice, ref_audio}`, `llm{provider, model, api_key_env, api_key, effort}`, `agent{enabled, script_model, trend_model, web_search, max_searches, trend_cache_hours, monthly_budget_usd}`, `trends{enabled, queries}`, `plan{...}`, `schedule{produce_at, golden_hours, window_minutes}`, `tiktok{enabled, headless, mode, ai_label}`.
 Tài khoản (`ACCOUNT_KEYS` trong core.py): `name, enabled, channel_name, proxy, golden_hours, content[ngay_homnay|ngay_mai|tuoi], tuoi_count, voice, style, mode(post|draft), cta[]`.
 YAML đọc `06:45` không có ngoặc thành số (405) → accounts.py tự đổi lại thành "06:45".
 
@@ -118,7 +122,8 @@ YAML đọc `06:45` không có ngoặc thành số (405) → accounts.py tự đ
 `/api/status` (có `build` = dấu vân tay code), `/api/scheduler/{start|stop}`, `/api/schedule/today`,
 `/api/accounts` (GET/POST), `/api/accounts/{name}` (PUT/DELETE), `…/login`, `…/open` (body `{page: studio|home|upload}`), `…/close`, `…/logout`, `…/proxy-test`, `…/profile`, `…/avatar`, `/api/accounts-profile`, `/api/proxy-test`,
 `/api/videos` (+ `/{id}/file|thumb|post`, PATCH, DELETE), `/api/make`, `/api/produce`, `/api/trends` (+ `/scan`),
-`/api/settings` (GET trả kèm `llm_models`, PUT), `/api/llm/test`, `/api/upload-voice`, `/api/jobs` (+ `/{id}/cancel`), `/api/logs`,
+`/api/trends/ai` (Claude tìm trend, luôn tìm mới), `/api/agent/usage`, `/api/agent/test`,
+`/api/settings` (GET trả kèm `llm_models`, `agent`, `agent_usage`, `agent_script_models`, `agent_trend_models`; PUT), `/api/llm/test`, `/api/upload-voice`, `/api/jobs` (+ `/{id}/cancel`), `/api/logs`,
 `/api/update` (+ `/check`, `/apply`, `/settings`), `/api/system` (+ `/autostart`, `/restart`, `/shutdown`), `/api/meta`.
 Việc chạy lâu dùng `start_job(kind, title, fn)`; giao diện theo dõi qua `/api/jobs` và `watchJob(job, cb)` trong app.js.
 Route bắt mọi `/api/*` không tồn tại trả 404 kèm lời nhắn "khởi động lại phần mềm". Route này phải nằm **sau** mọi API khác.
@@ -149,6 +154,14 @@ Route bắt mọi `/api/*` không tồn tại trả 404 kèm lời nhắn "khở
 - Không lưu mật khẩu TikTok. Không commit dữ liệu ở mục 3.
 - Cài đặt người dùng ghi vào `data/settings.yaml`, không ghi `config.yaml` (để git pull không xung đột). `migrate_user_config()` chuyển dữ liệu từ bản cũ.
 - AI viết lại: mặc định `claude-sonnet-5-5`, `output_config.effort = "low"` (nếu API báo không nhận effort thì tự gửi lại không có). Kiểu Thầy chỉ gửi `beats` + `caption`, kiểu Vũ trụ chỉ gửi `scenes` + `caption`. Mỗi kịch bản ước tính 300–500 đ với Sonnet. Log ghi số token thật ("Claude … viết lại xong (X token vào, Y token ra)").
+- **Agent AI Claude** (`tuvi/agent.py`, người dùng yêu cầu 12/2026: "agent tạo kịch bản gọi API Claude, tìm trend cũng dùng Claude, tối ưu chi phí"):
+  - Dùng SDK chính thức `anthropic` (khác llm.py dùng requests). API key: lấy `llm.api_key` khi `llm.provider == anthropic`, nếu không thì biến môi trường `ANTHROPIC_API_KEY`.
+  - Tìm trend: mặc định `claude-haiku-5-5`, công cụ `web_search_20260318` (max_uses = `max_searches`, mặc định 3, vị trí VN), effort "low", tắt thinking. Đưa sẵn tín hiệu miễn phí từ trends.gather() để Claude ít phải tìm. Xử lý `pause_turn` (tối đa 3 lần). Kết quả cache `trend_cache_hours` (12 giờ). Lưu `data/ai_trends.json`.
+  - Viết kịch bản (kiểu Thầy): mặc định `claude-sonnet-5-5`, effort "low", tắt thinking (`between_tools` cho Sonnet 5.5, `disabled` cho Haiku; Opus 5.5 không tắt được), max_tokens 2000. System gồm 2 khối đều có `cache_control` (hướng dẫn cố định + bản tin trend trong ngày) để cả lô video dùng cache. Giữ đúng số beat; câu nào có con số không có trong bản nháp/dữ kiện thì giữ câu gốc. Viết lại overlay, caption, hashtags. Kiểu Vũ trụ thì gọi `llm.polish` với model của agent (phần này chưa được tính vào ngân sách).
+  - Khi agent bật thì KHÔNG gọi `llm.polish` cho kiểu Thầy nữa (tránh trả tiền 2 lần).
+  - Ngân sách tháng `monthly_budget_usd` (mặc định 5): tính từ `usage` thật (giá trong `PRICES`, web search 0,01 USD/lượt), vượt thì agent tự dừng, dùng kịch bản gốc.
+  - Không dùng server-side fallbacks; Claude từ chối hoặc lỗi gì cũng dùng kịch bản gốc.
+  - Chưa thử với API Claude thật (sandbox không có key), đã thử bằng máy chủ giả lập trả về đúng định dạng Messages API.
 - Câu CTA chèn sau AI, mỗi video chọn ngẫu nhiên một câu (seed theo `script["key"]`).
 - Cập nhật: UpdateWatcher so `code_fingerprint()` (đường dẫn + mtime + dung lượng các file .py/.html/.js/.css + requirements/config/bat) mỗi 30 giây. Đổi thì khởi động lại khi rảnh. Tự cập nhật từ GitHub mỗi `check_hours` (mặc định 6) nếu bật.
 
@@ -156,7 +169,8 @@ Route bắt mọi `/api/*` không tồn tại trả 404 kèm lời nhắn "khở
 
 1. Bỏ cờ `--no-sandbox` mà Playwright tự thêm (Chrome hiện thanh cảnh báo vàng): truyền `chromium_sandbox=True` vào `launch_persistent_context` trên Windows (`os.name == "nt"`). **Đã đề xuất, đang chờ người dùng trả lời.**
 2. Phát hiện captcha khi đăng → tạm dừng và báo người dùng (xem mục 5).
-3. Đo chi phí AI thật từ log token rồi hiện tổng chi phí trong Cài đặt.
+3. ~~Đo chi phí AI thật~~: đã có cho Agent Claude (`data/ai_usage.json`, hiện trong Cài đặt). Bước "AI viết lại câu chữ" cũ (llm.py) vẫn chỉ ghi log token.
+4. Có thể dùng Message Batches API (rẻ 50%) cho lô làm video rạng sáng nếu cần rẻ hơn nữa (kết quả có thể chậm vài phút đến vài giờ).
 
 ---
 

@@ -735,13 +735,23 @@ async function proxyCheck(name, btn) {
 async function pageTrends(v) {
   const r = await api("/api/trends");
   const running = S.jobs.find((j) => j.kind === "trends" && j.status === "running");
-  const head = `<div class="toolbar"><p class="muted" style="margin:0">Phần mềm đọc tiêu đề tin tức, gợi ý tìm kiếm Google và Google Trends để biết con giáp nào đang được quan tâm. Con giáp đứng đầu được ưu tiên làm video tuổi.</p>
-    <div class="right"><button class="btn primary" id="scan" ${running ? "disabled" : ""}>${ic("refresh")}${running ? "Đang quét..." : "Quét ngay"}</button></div></div>`;
+  const aiRunning = S.jobs.find((j) => j.kind === "trends_ai" && j.status === "running");
+  const head = `<div class="toolbar"><p class="muted" style="margin:0">Phần mềm đọc tiêu đề tin tức, gợi ý tìm kiếm Google và Google Trends để biết con giáp nào đang được quan tâm. Bật Agent AI Claude thì Claude còn tìm thêm trên web và gợi ý chủ đề, câu mở đầu, hashtag.</p>
+    <div class="right"><button class="btn" id="scan" ${running ? "disabled" : ""}>${ic("refresh")}${running ? "Đang quét..." : "Quét miễn phí"}</button><button class="btn primary" id="scanAi" ${aiRunning ? "disabled" : ""}>${ic("spark")}${aiRunning ? "Claude đang tìm..." : "Tìm trend bằng Claude"}</button></div></div>`;
+  const ai = r.ai;
+  const aiPanel = ai ? `<section class="panel" style="margin-bottom:16px"><div class="panel-h"><h2>Claude thấy gì hôm nay</h2><span class="sub">${h(fmtWhen(ai.at))} · ${ai.searches} lượt tìm web · khoảng ${(ai.vnd || 0).toLocaleString("vi-VN")} đ</span></div><div class="panel-b">
+      ${ai.brief.summary ? `<p style="margin:0 0 14px">${h(ai.brief.summary)}</p>` : ""}
+      ${ai.brief.hot_chi.length ? `<div class="field"><div class="lab">Con giáp đang hot</div><div class="chips">${ai.brief.hot_chi.map((c) => `<span class="chip">Tuổi ${h(c)}</span>`).join("")}</div></div>` : ""}
+      ${ai.brief.topics.length ? `<div class="field"><div class="lab">Chủ đề nên làm</div><ul class="headlines">${ai.brief.topics.map((t) => `<li><b>${h(t.title)}</b>${t.why ? ` – ${h(t.why)}` : ""}${t.angle ? `<br><span class="small muted">Gợi ý: ${h(t.angle)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
+      ${ai.brief.hooks.length ? `<div class="field"><div class="lab">Câu mở đầu gợi ý</div><ul class="headlines">${ai.brief.hooks.map((x) => `<li>${h(x)}</li>`).join("")}</ul></div>` : ""}
+      ${ai.brief.hashtags.length ? `<div class="field" style="margin:0"><div class="lab">Hashtag</div><div class="chips">${ai.brief.hashtags.map((x) => `<span class="chip">${h(x)}</span>`).join("")}</div></div>` : ""}
+    </div></section>`
+    : (r.has_key ? "" : `<section class="panel" style="margin-bottom:16px"><div class="panel-b"><p class="muted" style="margin:0">Muốn Claude tìm trend: vào <a href="#/settings">Cài đặt</a>, mục AI chọn Anthropic Claude, dán API key, rồi bật Agent AI Claude.</p></div></section>`);
   if (r.empty) {
-    v.innerHTML = head + `<div class="panel empty"><h3>Chưa quét lần nào</h3><p>Bấm Quét ngay để xem chủ đề tử vi đang hot hôm nay. Mất khoảng 10–20 giây.</p></div>`;
+    v.innerHTML = head + aiPanel + `<div class="panel empty"><h3>Chưa quét lần nào</h3><p>Bấm Quét miễn phí để xem chủ đề tử vi đang hot hôm nay. Mất khoảng 10–20 giây.</p></div>`;
   } else {
     const max = Math.max(1, ...r.chi_rank.map((x) => x.count));
-    v.innerHTML = head + `<div class="grid2">
+    v.innerHTML = head + aiPanel + `<div class="grid2">
       <section class="panel"><div class="panel-h"><h2>Con giáp được nhắc nhiều</h2><span class="sub">Quét ${h(fmtWhen(r.scanned_at))}</span></div><div class="panel-b">
         ${r.chi_rank.length ? `<div class="bars">${r.chi_rank.map((x) => `<div class="bar"><img src="/assets/emoji/${x.emoji}.png" alt=""><b>Tuổi ${h(x.chi)}</b><div class="tr"><i style="width:${(x.count / max * 100).toFixed(0)}%"></i></div><span class="n">${x.count}</span></div>`).join("")}</div>` : `<p class="muted">Không thấy con giáp nào nổi bật. Phần mềm sẽ xoay vòng 12 con giáp.</p>`}
         ${r.suggestions.length ? `<div class="field" style="margin:20px 0 0"><div class="lab">Người dùng đang tìm</div><div class="chips">${r.suggestions.map((s) => `<span class="chip">${h(s)}</span>`).join("")}</div></div>` : ""}
@@ -750,11 +760,15 @@ async function pageTrends(v) {
         ${r.titles.length ? `<ul class="headlines">${r.titles.slice(0, 25).map((t) => `<li>${h(t)}</li>`).join("")}</ul>` : `<div class="empty"><p>Không lấy được tin tức. Kiểm tra kết nối Internet.</p></div>`}</section></div>`;
   }
   $("#scan").onclick = async () => { const job = await api("/api/trends/scan", { method: "POST" }); watchJob(job, () => route.reload()); route.reload(); };
+  $("#scanAi").onclick = async () => {
+    try { const job = await api("/api/trends/ai", { method: "POST" }); watchJob(job, () => route.reload()); toast("Claude đang tìm trend, mất khoảng 20–60 giây"); route.reload(); }
+    catch (e) { toast(e.message, "err"); }
+  };
 }
 
 // ================================================================== CÀI ĐẶT
 async function pageSettings(v) {
-  const { settings: s, voices, llm_models: llmModels } = await api("/api/settings");
+  const { settings: s, voices, llm_models: llmModels, agent: ag, agent_usage: agU, agent_script_models: agSM, agent_trend_models: agTM } = await api("/api/settings");
   const o = JSON.parse(JSON.stringify(s));
   ["video", "tts", "llm", "trends", "schedule", "tiktok", "cta"].forEach((k) => o[k] = o[k] || {});
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="tr"></span><span>${label}</span></label>`;
@@ -763,7 +777,7 @@ async function pageSettings(v) {
   const [sys, upd] = await Promise.all([api("/api/system"), api("/api/update")]);
   const ver = upd.version || {};
   const verText = ver.short ? `${ver.short}${ver.date ? ", " + fmtWhen(ver.date) : ""}${ver.subject ? ": " + ver.subject : ""}` : "Không rõ";
-  const secs = [["voice", "Giọng đọc"], ["video", "Video"], ["cta", "Kêu gọi cuối video"], ["schedule", "Lịch chạy"], ["tiktok", "Đăng TikTok"], ["ai", "AI viết lại câu chữ"], ["trend", "Nguồn xu hướng"], ["system", "Hệ thống"]];
+  const secs = [["voice", "Giọng đọc"], ["video", "Video"], ["cta", "Kêu gọi cuối video"], ["schedule", "Lịch chạy"], ["tiktok", "Đăng TikTok"], ["agent", "Agent AI Claude"], ["ai", "AI viết lại câu chữ"], ["trend", "Nguồn xu hướng"], ["system", "Hệ thống"]];
   v.innerHTML = `<div class="settings"><nav class="toc">${secs.map(([k, l]) => `<a href="#/settings" data-to="${k}">${l}</a>`).join("")}</nav><div>
     <section class="panel sec" id="s-voice"><div class="panel-h"><h2>Giọng đọc</h2></div>
       ${row("Bộ đọc", "VieNeu-TTS chạy ngay trên máy, không cần Internet sau lần tải đầu.", `<select class="input" id="tEngine"><option value="vieneu">VieNeu-TTS</option><option value="silent">Không giọng (chỉ để thử)</option></select>`)}
@@ -791,6 +805,15 @@ async function pageSettings(v) {
       ${row("Cho phép đăng", "Tắt nếu chỉ muốn phần mềm làm video, bạn tự đăng tay.", sw("kOn", o.tiktok.enabled !== false, "Bật"))}
       ${row("Hiện cửa sổ Chrome khi đăng", "Nên bật. TikTok dễ chặn khi Chrome chạy ẩn.", sw("kShow", !o.tiktok.headless, "Bật"))}
       ${row("Gắn nhãn nội dung AI", "Video dùng giọng AI nên gắn nhãn theo quy định của TikTok.", sw("kAi", o.tiktok.ai_label !== false, "Bật"))}
+    </section>
+    <section class="panel sec" id="s-agent"><div class="panel-h"><h2>Agent AI Claude</h2><span class="sub">Tìm trend + viết kịch bản</span></div>
+      ${row("Bật agent", "Claude tự tìm trend tử vi trên web mỗi sáng rồi viết kịch bản bắt trend cho từng video. Ngày tháng, can chi vẫn do phần mềm tính, Claude chỉ viết lời. Dùng API key Claude ở mục “AI viết lại câu chữ” bên dưới.", sw("aOn", ag.enabled, "Bật") + `<div class="help" id="aKeyWarn"></div>`)}
+      ${row("Model viết kịch bản", "Model càng cao viết càng hay nhưng càng đắt. Phần mềm đã tắt chế độ suy nghĩ và dùng bộ nhớ đệm (cache) để giảm tiền.", `<div class="tiles" id="aScript">${agSM.map((m) => `<button class="tile" data-m="${h(m.id)}"><em class="tag">${h(m.tag)}</em><b>${h(m.name)}</b><span>${h(m.desc)}</span></button>`).join("")}</div>`)}
+      ${row("Model tìm trend", "Tìm và tóm tắt trend là việc nhẹ, nên dùng Haiku cho rẻ.", `<div class="tiles" id="aTrend">${agTM.map((m) => `<button class="tile" data-m="${h(m.id)}"><em class="tag">${h(m.tag)}</em><b>${h(m.name)}</b><span>${h(m.desc)}</span></button>`).join("")}</div>`)}
+      ${row("Cho Claude tìm trên web", "Mỗi lượt tìm tốn 0,01 USD (khoảng 260 đồng). Tắt thì Claude chỉ phân tích tin tức phần mềm lấy miễn phí.", `${sw("aWeb", ag.web_search !== false, "Bật")}<div class="row" style="margin-top:10px"><span class="muted">Tối đa</span><input type="number" class="input" id="aMax" min="0" max="10" value="${ag.max_searches ?? 3}" style="max-width:90px"><span class="muted">lượt mỗi lần tìm</span></div>`)}
+      ${row("Dùng lại kết quả trend", "Trong khoảng thời gian này phần mềm dùng lại trend đã tìm, không gọi Claude lại.", `<div class="row"><input type="number" class="input" id="aCache" min="1" max="72" value="${ag.trend_cache_hours ?? 12}" style="max-width:90px"><span class="muted">giờ</span></div>`)}
+      ${row("Ngân sách mỗi tháng", "Tiêu tới mức này thì phần mềm tự ngừng gọi Claude và dùng kịch bản gốc, video vẫn làm bình thường. Đặt 0 nếu không muốn giới hạn.", `<div class="row"><input type="number" class="input" id="aBudget" min="0" step="0.5" value="${ag.monthly_budget_usd ?? 5}" style="max-width:110px"><span class="muted">USD</span></div>`)}
+      ${row("Chi phí tháng này", "Tính từ số token thật Claude báo về.", `<div><b>${(agU.vnd || 0).toLocaleString("vi-VN")} đ</b> <span class="muted">(${String(agU.usd || 0).replace(".", ",")} USD)</span><div class="small muted">${agU.scripts || 0} kịch bản · ${agU.trends || 0} lần tìm trend · ${agU.searches || 0} lượt tìm web</div><div class="row" style="margin-top:8px"><button class="btn sm" id="aTest">${ic("refresh")}Thử API key Claude</button></div><div class="help" id="aTestR"></div></div>`)}
     </section>
     <section class="panel sec" id="s-ai"><div class="panel-h"><h2>AI viết lại câu chữ</h2><span class="sub">Không bắt buộc</span></div>
       ${row("Nhà cung cấp", "AI viết lại lời thoại cho đa dạng, đỡ bị coi là nội dung lặp. Ngày tháng và can chi vẫn do phần mềm tính.", `<select class="input" id="lProv"><option value="none">Không dùng</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option></select>`)}
@@ -845,10 +868,30 @@ async function pageSettings(v) {
     } catch (e) { out.innerHTML = `<span style="color:var(--red)">${h(e.message)}</span>`; }
     $("#lTest").disabled = false;
   };
+  let agScript = ag.script_model, agTrend = ag.trend_model;
+  const drawAg = () => {
+    $$("#aScript .tile").forEach((b) => b.classList.toggle("on", b.dataset.m === agScript));
+    $$("#aTrend .tile").forEach((b) => b.classList.toggle("on", b.dataset.m === agTrend));
+    $("#aKeyWarn").innerHTML = $("#aOn").checked && $("#lProv").value !== "anthropic" ? `<span style="color:var(--red)">Agent cần API key Claude: ở mục bên dưới chọn “Anthropic Claude” rồi dán key.</span>` : "";
+  };
+  $$("#aScript .tile").forEach((b) => b.onclick = () => { agScript = b.dataset.m; drawAg(); dirty(); });
+  $$("#aTrend .tile").forEach((b) => b.onclick = () => { agTrend = b.dataset.m; drawAg(); dirty(); });
+  $("#aOn").addEventListener("change", () => { if ($("#aOn").checked && $("#lProv").value === "none") { $("#lProv").value = "anthropic"; drawModel(); } drawAg(); });
+  $("#lProv").addEventListener("change", drawAg);
+  $("#aTest").onclick = async () => {
+    const out = $("#aTestR"); $("#aTest").disabled = true; out.textContent = "Đang gửi thử (dùng key đã lưu)...";
+    try {
+      const r = await api("/api/agent/test", { method: "POST" });
+      out.innerHTML = r.ok ? `<span style="color:var(--jade);font-weight:600">Kết nối được.</span> Claude trả lời sau ${String(r.seconds).replace(".", ",")} giây: “${h(r.sample)}”`
+        : `<span style="color:var(--red);font-weight:600">Chưa dùng được.</span> ${h(r.error)}`;
+    } catch (e) { out.innerHTML = `<span style="color:var(--red)">${h(e.message)}</span>`; }
+    $("#aTest").disabled = false;
+  };
   segSet("tMode", o.tts.mode || "v3turbo");
   segSet("vStyle", o.video.style || "thay");
   const dirty = (e) => { if (e && e.target && e.target.id === "xAuto") return; $("#saveBar").hidden = false; $("#saveBar").dataset.dirty = "1"; };
   drawModel();
+  drawAg();
   $$(".seg", v).forEach((sg) => $$("button", sg).forEach((b) => b.onclick = () => { segSet(sg.id, b.dataset.v); dirty(); }));
   $$("input,select,textarea", v).forEach((el) => { if (el.id === "xAuto" || el.id === "xUpd") return; el.addEventListener("input", dirty); el.addEventListener("change", dirty); });
   $$(".range", v).forEach((r) => { const i = $("input", r), out = $("output", r); const upd = () => out.textContent = Math.round(i.value * 100) + "%"; i.addEventListener("input", upd); upd(); });
@@ -899,6 +942,7 @@ async function pageSettings(v) {
       tiktok: { enabled: $("#kOn").checked, headless: !$("#kShow").checked, ai_label: $("#kAi").checked },
       llm: { provider: $("#lProv").value, model: llmModel, api_key: $("#lKey").value },
       trends: { enabled: $("#rOn").checked, queries: list($("#rQ").value) },
+      agent: { enabled: $("#aOn").checked, script_model: agScript, trend_model: agTrend, web_search: $("#aWeb").checked, max_searches: +$("#aMax").value, trend_cache_hours: +$("#aCache").value, monthly_budget_usd: +$("#aBudget").value },
       cta: { enabled: $("#cOn").checked, button: $("#cBtn").value.trim(), lines: $("#cLines").value.split("\n").map((x) => x.trim()).filter(Boolean) },
     };
     try { await api("/api/settings", { method: "PUT", body }); toast("Đã lưu cài đặt"); $("#saveBar").hidden = true; delete $("#saveBar").dataset.dirty; refreshStatus(); }

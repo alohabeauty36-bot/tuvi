@@ -20,7 +20,7 @@ from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import accounts as accounts_mod, core, llm, scriptgen, trends, updater
+from .. import accounts as accounts_mod, agent, core, llm, scriptgen, trends, updater
 from ..knowledge import ANIMAL, CHI, EMOJI, HOURS, day_info, lunar_month_name
 from ..scriptgen import lunar_day_word
 
@@ -680,7 +680,31 @@ _trend_cache = {}
 
 @app.get("/api/trends")
 def api_trends():
-    return _trend_cache or {"empty": True}
+    return {**(_trend_cache or {"empty": True}), "ai": agent.cached_brief(cfg(), max_age_hours=72),
+            "agent_enabled": agent.enabled(cfg()), "has_key": bool(agent.api_key(cfg()))}
+
+
+@app.post("/api/trends/ai")
+def api_trends_ai():
+    """Agent Claude tìm trend trên web (luôn tìm mới, bỏ qua kết quả đã lưu)."""
+    c = cfg()
+    if not agent.api_key(c):
+        raise HTTPException(400, "Chưa có API key Claude. Vào Cài đặt > AI, chọn Anthropic Claude và dán API key.")
+
+    def work(job):
+        job.lines.append("Claude đang đọc tin tức và tìm trên web...")
+        return agent.find_trends(c, force=True)
+    return start_job("trends_ai", "Claude tìm trend tử vi hôm nay", work).to_dict()
+
+
+@app.get("/api/agent/usage")
+def api_agent_usage():
+    return agent.usage_summary()
+
+
+@app.post("/api/agent/test")
+def api_agent_test():
+    return agent.test(cfg())
 
 
 @app.post("/api/trends/scan")
@@ -703,7 +727,8 @@ def api_settings():
     key = (c.get("llm", {}) or {}).get("api_key", "")
     c.setdefault("llm", {})["api_key"] = ("•" * 8 + key[-4:]) if key else ""
     return {"settings": c, "voices": core.voice_presets((c.get("tts", {}) or {}).get("mode", "v3turbo")),
-            "llm_models": llm.CLAUDE_MODELS}
+            "llm_models": llm.CLAUDE_MODELS, "agent": agent.settings(c), "agent_usage": agent.usage_summary(),
+            "agent_script_models": agent.SCRIPT_MODELS, "agent_trend_models": agent.TREND_MODELS}
 
 
 @app.post("/api/llm/test")
@@ -721,12 +746,27 @@ def api_llm_test(p: dict = Body(...)):
 @app.put("/api/settings")
 def api_settings_save(new: dict = Body(...)):
     c = cfg()
-    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok", "cta"):
+    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "agent"):
         if isinstance(new.get(sec), dict):
             c.setdefault(sec, {}).update(new[sec])
     if isinstance(new.get("cta"), dict):
         c["cta"]["lines"] = _cta_lines(new["cta"].get("lines"))
         c["cta"]["button"] = str(c["cta"].get("button") or "").strip()[:16]
+    if isinstance(new.get("agent"), dict):
+        ag = c["agent"]
+        ids = [m["id"] for m in agent.SCRIPT_MODELS]
+        if ag.get("script_model") not in ids:
+            ag["script_model"] = agent.DEFAULTS["script_model"]
+        if ag.get("trend_model") not in [m["id"] for m in agent.TREND_MODELS]:
+            ag["trend_model"] = agent.DEFAULTS["trend_model"]
+        try:
+            ag["max_searches"] = max(0, min(10, int(ag.get("max_searches", 3))))
+            ag["trend_cache_hours"] = max(1, min(72, float(ag.get("trend_cache_hours", 12))))
+            ag["monthly_budget_usd"] = max(0.0, float(ag.get("monthly_budget_usd", 5)))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Số trong mục Agent AI không hợp lệ.")
+        ag["enabled"] = bool(ag.get("enabled"))
+        ag["web_search"] = bool(ag.get("web_search", True))
     if "channel_name" in new:
         c["channel_name"] = str(new["channel_name"])
     k = (new.get("llm") or {}).get("api_key")

@@ -7,6 +7,8 @@ Các lệnh:
   python run.py proxy-test                kiểm tra proxy của từng tài khoản
   python run.py voices                    xem danh sách giọng VieNeu-TTS
   python run.py trends                    xem chủ đề tử vi đang hot
+  python run.py ai-trends [--force]       Agent Claude tìm trend trên web (tốn ~1–3 xu Mỹ, có cache)
+  python run.py ai-usage                  xem chi phí Claude tháng này
   python run.py make ngay [--date 2026-12-09] [--label "HÔM NAY"]
   python run.py make thang --chi Ngo --month 2027-01
   python run.py produce                   làm cả lô video của hôm nay (theo config)
@@ -40,6 +42,9 @@ def main():
     sub.add_parser("proxy-test")
     sub.add_parser("voices")
     sub.add_parser("trends")
+    at = sub.add_parser("ai-trends")
+    at.add_argument("--force", action="store_true", help="bỏ qua kết quả đã lưu, tìm lại")
+    sub.add_parser("ai-usage")
     sub.add_parser("list")
     sub.add_parser("serve")
     p = sub.add_parser("produce")
@@ -101,6 +106,22 @@ def main():
         print("Tiêu đề tin mới:")
         for t in r["titles"][:20]:
             print("  -", t)
+    elif a.cmd == "ai-trends":
+        from tuvi import agent
+        r = agent.find_trends(cfg, force=a.force)
+        b = r["brief"]
+        print(f"Claude {r['model']} lúc {r['at']} ({r['searches']} lượt tìm web, ~{r['vnd']} đ)")
+        print("Tóm tắt:", b["summary"])
+        print("Con giáp hot:", ", ".join(b["hot_chi"]))
+        for t in b["topics"]:
+            print(f"  - {t['title']}: {t['why']} -> {t['angle']}")
+        print("Câu mở đầu:", " | ".join(b["hooks"]))
+        print("Hashtag:", " ".join(b["hashtags"]))
+    elif a.cmd == "ai-usage":
+        from tuvi import agent
+        u = agent.usage_summary()
+        print(f"Tháng {u['month']}: {u['calls']} lần gọi Claude ({u['scripts']} kịch bản, {u['trends']} lần tìm trend, "
+              f"{u['searches']} lượt tìm web), ~{u['usd']} USD ≈ {u['vnd']:,} đ".replace(",", "."))
     elif a.cmd == "list":
         for r in get_store(cfg).listing():
             print(f"#{r['id']:<4} {r['account']:<10} {r['status']:<8} {r['title']:<42} "
@@ -111,6 +132,7 @@ def main():
     elif a.cmd == "make":
         if a.no_llm:
             cfg["llm"] = {"provider": "none"}
+            cfg["agent"] = {"enabled": False}
         accs = get_accounts(cfg)
         acc = accounts_mod.find(accs, a.account) if a.account else accs[0]
         if a.kind == "ngay":

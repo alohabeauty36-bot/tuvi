@@ -10,3 +10,4 @@ pysocks
 fastapi
 uvicorn
 python-multipart
+anthropic>=2.0

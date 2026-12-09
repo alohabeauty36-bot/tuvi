@@ -77,6 +77,9 @@ Mọi cài đặt đều sửa trong trang quản trị (Cài đặt, Tài kho�
 
 **AI viết lại câu chữ với Claude:** vào **Cài đặt > AI viết lại câu chữ**, chọn Anthropic Claude, chọn model, dán API key rồi bấm **Thử kết nối**. Nên dùng **Claude Sonnet 5.5** (mặc định): câu tiếng Việt tự nhiên, nhanh, mỗi video tốn khoảng 1–2 xu Mỹ. **Haiku 5.5** rẻ hơn nhiều, hợp khi làm rất nhiều video. **Opus 5.5** viết trau chuốt nhất nhưng giá gấp đôi Sonnet. Phần mềm gọi Claude ở mức suy nghĩ thấp và chỉ gửi phần lời mà kiểu video thật sự dùng, nên nhanh và ít tốn token. AI lỗi thì phần mềm tự dùng kịch bản gốc.
 
+**Agent AI Claude (tự tìm trend + tự viết kịch bản):** vào **Cài đặt > Agent AI Claude**, bật lên (cần API key Claude ở mục trên). Mỗi sáng khi làm video, Claude Haiku 5.5 tìm trend tử vi trên web, rồi Claude (mặc định Sonnet 5.5) viết lại toàn bộ lời thoại bắt trend cho từng video. Ngày tháng, can chi vẫn do phần mềm tính; câu nào Claude tự thêm con số lạ sẽ bị bỏ, giữ câu gốc. Xem kết quả trend ở trang **Xu hướng > Tìm trend bằng Claude**.
+Chi phí ước tính: tìm trend khoảng 500–1.000 đồng mỗi lần (kết quả dùng lại 12 giờ), viết kịch bản khoảng 300–500 đồng mỗi video với Sonnet, 10–20 đồng với Haiku. Phần mềm tắt chế độ suy nghĩ, dùng bộ nhớ đệm (prompt caching) và có **ngân sách tháng** (mặc định 5 USD): tiêu tới mức đó thì tự ngừng gọi Claude, video vẫn làm bằng kịch bản gốc. Chi phí thật của tháng hiện trong Cài đặt.
+
 **Kêu gọi cuối video (CTA):** mọi video đều kết thúc bằng một câu thầy nhắc thả tim, chia sẻ và theo dõi kênh, kèm thẻ kênh có nút "+ THEO DÕI" tự chuyển thành "ĐÃ THEO DÕI". Sửa câu đọc, chữ trên nút hoặc tắt ở **Cài đặt > Kêu gọi cuối video**. Mỗi tài khoản có thể đặt câu riêng trong **Tài khoản > Sửa**. Viết `{lich}` trong câu để phần mềm tự thay bằng "mỗi ngày" hoặc "mỗi tháng". Thẻ kênh lấy tên từ ô "Tên kênh TikTok" của tài khoản.
 
 ## 4. Cập nhật phần mềm
@@ -114,6 +117,7 @@ AppTuVi/
   tuvi/trends.py      tìm chủ đề hot
   tuvi/scriptgen.py   sinh kịch bản
   tuvi/llm.py         AI viết lại câu chữ (tùy chọn)
+  tuvi/agent.py       Agent AI Claude: tìm trend trên web + viết kịch bản (tùy chọn)
   tuvi/audio.py       VieNeu-TTS, nhạc nền, trộn âm
   tuvi/thay.py        dựng hình kiểu "Thầy tử vi" (nhân vật, nhép miệng, phụ đề)
   tuvi/render.py      dựng hình kiểu "cosmic"

@@ -11,7 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 
-from . import accounts as accounts_mod, llm, scriptgen, store as store_mod, trends  # noqa: E402
+from . import accounts as accounts_mod, agent, llm, scriptgen, store as store_mod, trends  # noqa: E402
 from .knowledge import CHI  # noqa: E402
 
 log = logging.getLogger("apptuvi")
@@ -158,7 +158,11 @@ def build_and_render(cfg, script, out_dir, trend_note="", acc=None):
 def _build_and_render(cfg, script, out_dir, trend_note="", acc=None):
     from .composer import make_video
     from . import cta
-    script = llm.polish(script, cfg.get("llm", {}), trend_note, style=vcfg(cfg, acc).get("style"))
+    style = vcfg(cfg, acc).get("style")
+    if agent.enabled(cfg):  # Agent Claude viết kịch bản theo trend (thay cho bước "viết lại câu chữ")
+        script = agent.write_script(script, cfg, style=style)
+    else:
+        script = llm.polish(script, cfg.get("llm", {}), trend_note, style=style)
     out = Path(out_dir) / f"{script['key']}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
     channel = (acc or {}).get("channel_name", cfg.get("channel_name", ""))
@@ -222,6 +226,14 @@ def _produce(cfg, st, day=None, force=False, only=None):
         log.info("Đang tìm chủ đề tử vi hot...")
         report = trends.gather(cfg["trends"].get("queries", ["tử vi"]))
         log.info("Con giáp được nhắc nhiều: %s", [(CHI[c], n) for c, n in report.get("chi_rank", [])[:6]])
+    if agent.enabled(cfg) and cfg.get("trends", {}).get("enabled", True):
+        try:
+            log.info("Agent Claude đang tìm trend tử vi hôm nay...")
+            found = agent.find_trends(cfg, report)
+            report = agent.boost_report(report, found)
+            log.info("Claude thấy đang hot: %s", ", ".join(found["brief"].get("hot_chi", [])) or "(không rõ con giáp)")
+        except Exception as e:
+            log.warning("Agent Claude tìm trend thất bại, dùng nguồn miễn phí: %s", e)
     trend_note = "; ".join(report.get("titles", [])[:8])
     used_chi = set()
     for acc in todo:
