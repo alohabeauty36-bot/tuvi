@@ -427,13 +427,68 @@ def login_account(acc, cancel=None):
     lk = account_lock(acc["name"])
     if not lk.acquire(blocking=False):
         raise RuntimeError(f"Chrome của {acc['name']} đang mở. Hãy đóng cửa sổ đó trước.")
+    info = {}
     try:
-        ok = tiktok.login_wait(acc["profile_dir"], proxy=acc["proxy_cfg"], name=acc["name"], cancel=cancel)
+        ok = tiktok.login_wait(acc["profile_dir"], proxy=acc["proxy_cfg"], name=acc["name"], cancel=cancel,
+                               info_out=info)
     finally:
         lk.release()
     set_account_state(acc["name"], login="ok" if ok else account_state(acc["name"]).get("login"),
                       login_checked=dt.datetime.now().isoformat(timespec="seconds"))
+    if ok and info:
+        save_profile_info(acc["name"], info)
     return ok
+
+
+def avatar_path(name):
+    return ROOT / "data" / "avatars" / f"{name}.jpg"
+
+
+def save_profile_info(name, info):
+    """Lưu thông tin kênh TikTok lấy được và điền @id vào ô Tên kênh của tài khoản."""
+    info = dict(info)
+    img = info.pop("avatar_bytes", None)
+    if img:
+        try:
+            from io import BytesIO
+            from PIL import Image
+            p = avatar_path(name)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            Image.open(BytesIO(img)).convert("RGB").resize((200, 200), Image.LANCZOS).save(p, quality=90)
+            info["has_avatar"] = True
+        except Exception as e:
+            log.warning("[%s] Không lưu được ảnh đại diện: %s", name, e)
+    info.pop("avatar", None)  # link ảnh của TikTok hết hạn sau vài ngày, chỉ giữ ảnh đã tải về
+    info["updated_at"] = dt.datetime.now().isoformat(timespec="seconds")
+    set_account_state(name, tiktok=info, login="ok")
+    handle = "@" + info["unique_id"]
+    items = load_accounts_raw()
+    for a in items:
+        if a.get("name") == name and a.get("channel_name") != handle:
+            a["channel_name"] = handle
+            save_accounts_raw(items)
+            log.info("[%s] Đã điền tên kênh: %s", name, handle)
+            break
+    log.info("[%s] Kênh %s (%s): %s follower, %s lượt thích, %s video.", name, handle, info.get("nickname", ""),
+             info.get("followers", "?"), info.get("likes", "?"), info.get("videos", "?"))
+    return info
+
+
+def refresh_profile(acc):
+    """Lấy lại thông tin kênh TikTok của tài khoản (mở Chrome ẩn, đọc rồi đóng)."""
+    from . import tiktok
+    lk = account_lock(acc["name"])
+    if not lk.acquire(blocking=False):
+        raise RuntimeError(f"Chrome của {acc['name']} đang mở hoặc đang đăng video. Thử lại sau.")
+    try:
+        log.info("[%s] Đang lấy thông tin kênh TikTok...", acc["name"])
+        info = tiktok.fetch_profile(acc["profile_dir"], proxy=acc["proxy_cfg"], name=acc["name"])
+    finally:
+        lk.release()
+    if not info:
+        set_account_state(acc["name"], login="expired")
+        raise RuntimeError(f"{acc['name']} chưa đăng nhập TikTok hoặc phiên đã hết hạn. Hãy đăng nhập lại.")
+    return save_profile_info(acc["name"], info)
 
 
 def open_account(acc, cancel=None, url=None):

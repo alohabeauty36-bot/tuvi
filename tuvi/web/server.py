@@ -4,6 +4,7 @@ import collections
 import datetime as dt
 import json
 import logging
+import re
 import shutil
 import socket
 import subprocess
@@ -256,6 +257,9 @@ def account_public(a, c=None):
         "chrome_open": a["name"] in OPEN_PROFILES and OPEN_PROFILES[a["name"]].status == "running",
         "busy": core.account_busy(a["name"]),
         "proxy_check": s.get("proxy_check"),
+        "tiktok": s.get("tiktok") or None,
+        "avatar_url": (f"/api/accounts/{a['name']}/avatar?v={(s.get('tiktok') or {}).get('updated_at', '')}"
+                       if core.avatar_path(a["name"]).exists() else None),
     }
 
 
@@ -454,6 +458,43 @@ def api_account_open(name: str, p: dict = Body(default={})):
     job = start_job("open", f"Chrome của {name}", lambda job: core.open_account(acc, job.cancel, url))
     OPEN_PROFILES[name] = job
     return job.to_dict()
+
+
+@app.get("/api/accounts/{name}/avatar")
+def api_account_avatar(name: str):
+    p = core.avatar_path(name)
+    if not re.match(r"^[A-Za-z0-9_\-]+$", name) or not p.exists():
+        raise HTTPException(404, "Chưa có ảnh đại diện")
+    return FileResponse(p, media_type="image/jpeg")
+
+
+@app.post("/api/accounts/{name}/profile")
+def api_account_profile(name: str):
+    acc = accounts_mod.find(core.get_accounts(cfg()), name)
+    if core.account_busy(name):
+        raise HTTPException(400, f"Chrome của {name} đang mở hoặc đang đăng video. Thử lại sau.")
+    return start_job("profile", f"Lấy thông tin TikTok của {name}", lambda job: core.refresh_profile(acc)).to_dict()
+
+
+@app.post("/api/accounts-profile")
+def api_accounts_profile_all():
+    """Cập nhật thông tin kênh cho mọi tài khoản đã đăng nhập (lần lượt từng tài khoản)."""
+    accs = [a for a in core.get_accounts(cfg()) if core.is_logged_in(a)]
+    if not accs:
+        raise HTTPException(400, "Chưa có tài khoản nào đăng nhập TikTok.")
+
+    def run(job):
+        done = []
+        for a in accs:
+            if job.cancel.is_set():
+                break
+            try:
+                core.refresh_profile(a)
+                done.append(a["name"])
+            except Exception as e:
+                log.warning("%s", e)
+        return {"done": done}
+    return start_job("profile", "Lấy thông tin TikTok các tài khoản", run).to_dict()
 
 
 @app.post("/api/accounts/{name}/close")

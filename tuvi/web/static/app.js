@@ -78,7 +78,10 @@ function fmtWhen(iso) {
 const fmtDur = (s) => s ? `${Math.floor(s / 60)}:${pad(Math.round(s % 60))}` : "";
 const AV = ["#A3262E", "#2E7D5B", "#8C6A22", "#4B4A9C", "#7A2E6B", "#2F6C8F"];
 const avColor = (name) => AV[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % AV.length];
-const avatar = (name) => `<span class="avatar" style="background:${avColor(name)}">${h(name.slice(0, 1).toUpperCase())}${h(name.replace(/\D/g, "").slice(-1))}</span>`;
+const avatar = (name, url) => url ? `<img class="avatar" src="${h(url)}" alt="">`
+  : `<span class="avatar" style="background:${avColor(name)}">${h(name.slice(0, 1).toUpperCase())}${h(name.replace(/\D/g, "").slice(-1))}</span>`;
+const fmtK = (n) => n == null ? "?" : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(".", ",").replace(",0", "")}Tr` : n >= 1e4 ? `${Math.round(n / 1e3)}K` : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(".", ",").replace(",0", "")}K` : String(n);
+const tkStats = (tk) => tk && tk.followers != null ? `${fmtK(tk.followers)} follower · ${fmtK(tk.likes)} thích · ${fmtK(tk.videos)} video` : "";
 
 const STATUS = {
   ready: "Chờ đăng", posting: "Đang đăng", posted: "Đã đăng", failed: "Lỗi", expired: "Hết hạn", saved: "Lưu riêng",
@@ -538,7 +541,7 @@ async function pageAccounts(v) {
   const accs = data.accounts;
   v.innerHTML = `
     <div class="toolbar"><p class="muted" style="margin:0">Mỗi tài khoản dùng một Chrome riêng và có thể có proxy riêng. Mật khẩu TikTok không được lưu trong phần mềm.</p>
-      <div class="right"><button class="btn primary" id="addAcc">${ic("plus")}Thêm tài khoản</button></div></div>
+      <div class="right">${accs.some((a) => a.logged_in) ? `<button class="btn" id="tkAll" title="Lấy tên kênh, ảnh đại diện, số follower từ TikTok">${ic("refresh")}Cập nhật từ TikTok</button>` : ""}<button class="btn primary" id="addAcc">${ic("plus")}Thêm tài khoản</button></div></div>
     <section class="panel" id="accTable"></section>`;
   const t = $("#accTable");
   if (!accs.length) {
@@ -551,7 +554,7 @@ async function pageAccounts(v) {
         ? `<div class="cell-stack"><span class="small">${h(a.proxy_server.replace(/^https?:\/\//, ""))}</span>${pc ? (pc.ok ? pill("ok", `IP ${pc.ip}${pc.country ? " (" + pc.country + ")" : ""}`) : pill("bad", "Không kết nối được")) : `<span class="small muted">Chưa kiểm tra</span>`}<button class="link small" data-proxy="${h(a.name)}">Kiểm tra</button></div>`
         : `<div class="cell-stack"><span class="small muted">Không dùng</span>${pc?.ok ? `<span class="small muted">IP máy ${h(pc.ip)}</span>` : ""}</div>`;
       return `<tr>
-        <td><div class="acc">${avatar(a.name)}<div><b>${h(a.name)}</b><span>${h(a.channel_name || "")}</span></div></div></td>
+        <td><div class="acc">${avatar(a.name, a.avatar_url)}<div><b>${h(a.name)}</b><span>${h(a.channel_name || "Chưa có tên kênh")}${a.tiktok?.nickname ? ` · ${h(a.tiktok.nickname)}` : ""}</span>${a.tiktok ? `<span class="tk" title="Cập nhật ${h(fmtWhen(a.tiktok.updated_at))}">${h(tkStats(a.tiktok))}</span>` : ""}</div></div></td>
         <td><div class="cell-stack">${a.logged_in ? pill("ok", "Đã đăng nhập") : pill("ready", "Cần đăng nhập")}${a.chrome_open ? pill("due", "Chrome đang mở") : a.busy ? pill("posting", "Đang dùng") : ""}<label class="switch small"><input type="checkbox" data-en="${h(a.name)}" ${a.enabled ? "checked" : ""}><span class="tr"></span>${a.enabled ? "Đang bật" : "Đang tắt"}</label></div></td>
         <td>${proxyCell}</td>
         <td class="hours"><div class="chips">${a.golden_hours.map((x) => `<span class="chip time">${h(x)}</span>`).join("")}</div></td>
@@ -566,6 +569,10 @@ async function pageAccounts(v) {
     }).join("")}</tbody></table>`;
   }
   $("#addAcc").onclick = () => accountForm(null, data);
+  if ($("#tkAll")) $("#tkAll").onclick = async () => {
+    try { watchJob(await api("/api/accounts-profile", { method: "POST" }), () => {}); toast("Đang lấy thông tin kênh từ TikTok. Mỗi tài khoản mất khoảng 15 giây."); }
+    catch (err) { toast(err.message, "err"); }
+  };
   $$("[data-edit]", v).forEach((b) => b.onclick = () => accountForm(accs.find((a) => a.name === b.dataset.edit), data));
   $$("[data-login]", v).forEach((b) => b.onclick = () => loginFlow(b.dataset.login));
   $$("[data-proxy]", v).forEach((b) => b.onclick = () => proxyCheck(b.dataset.proxy, b));
@@ -577,7 +584,7 @@ async function pageAccounts(v) {
     toast(c.checked ? `Đã bật ${a.name}` : `Đã tắt ${a.name}`); route.reload();
   });
   if (qparam("add")) accountForm(null, data);
-  route.onJob = (j) => { if (j.kind === "login" || j.kind === "open") route.reload(); };
+  route.onJob = (j) => { if (["login", "open", "profile"].includes(j.kind)) route.reload(); };
 }
 
 function chromeMenu(btn) {
@@ -615,7 +622,8 @@ function accountForm(a, data) {
     <div class="drawer-h"><h2>${isNew ? "Thêm tài khoản" : `Sửa ${h(f.name)}`}</h2><button class="btn ghost x" data-close aria-label="Đóng">${ic("x")}</button></div>
     <div class="drawer-b">
       <div class="field"><label for="aName">Tên gọi trong phần mềm</label><input class="input" id="aName" value="${h(f.name)}" ${isNew ? "" : "readonly"} maxlength="24"><div class="help">${isNew ? "Chữ không dấu, số, gạch dưới. Ví dụ kenh1, tuvi_ngo. Không đổi được sau khi tạo." : "Tên gọi không đổi được vì gắn với Chrome riêng của tài khoản."}</div></div>
-      <div class="field"><label for="aCh">Tên kênh TikTok</label><input class="input" id="aCh" value="${h(f.channel_name)}" placeholder="@tenkenh"><div class="help">Hiện trên thẻ theo dõi ở cuối video.</div></div>
+      <div class="field"><label for="aCh">Tên kênh TikTok</label><div class="row" style="flex-wrap:nowrap"><input class="input" id="aCh" value="${h(f.channel_name)}" placeholder="@tenkenh">${isNew ? "" : `<button class="btn" id="aTk" ${a.logged_in ? "" : "disabled title=\"Cần đăng nhập TikTok trước\""}>${ic("refresh")}Lấy từ TikTok</button>`}</div>
+        <div class="help" id="aTkr">${a?.tiktok ? `Kênh ${h("@" + a.tiktok.unique_id)}${a.tiktok.nickname ? ` (${h(a.tiktok.nickname)})` : ""}: ${h(tkStats(a.tiktok))}. Cập nhật ${h(fmtWhen(a.tiktok.updated_at))}.` : "Tự điền sau khi đăng nhập TikTok. Hiện trên thẻ theo dõi ở cuối video."}</div></div>
       <div class="field"><label for="aProxy">Proxy</label><div class="row" style="flex-wrap:nowrap"><input class="input" id="aProxy" value="${h(f.proxy)}" placeholder="Để trống nếu không dùng"><button class="btn" id="aPT">${ic("globe")}Kiểm tra</button></div>
         <div class="help" id="aPTr">Dạng ip:port:user:pass, http://user:pass@ip:port hoặc ip:port. SOCKS5 chỉ dùng loại không mật khẩu.</div></div>
       <div class="field"><div class="lab">Giờ đăng mỗi ngày</div><div class="chips" id="aHours"></div>
@@ -653,6 +661,19 @@ function accountForm(a, data) {
     const fd = new FormData(); fd.append("file", file);
     try { const r = await api("/api/upload-voice", { method: "POST", body: fd }); f.voice = r.path; $("#aVoice").innerHTML = voiceOpts(f.voice); toast("Đã thêm giọng riêng"); }
     catch (err) { toast(err.message, "err"); }
+  };
+  if ($("#aTk")) $("#aTk").onclick = async () => {
+    const out = $("#aTkr"); $("#aTk").disabled = true; out.textContent = "Đang mở Chrome ẩn để đọc thông tin kênh, khoảng 15 giây...";
+    try {
+      const job = await api(`/api/accounts/${f.name}/profile`, { method: "POST" });
+      watchJob(job, (j) => {
+        $("#aTk").disabled = false;
+        if (j.status === "done" && j.result) {
+          const tk = j.result; f.channel_name = "@" + tk.unique_id; $("#aCh").value = f.channel_name;
+          out.textContent = `Kênh @${tk.unique_id}${tk.nickname ? ` (${tk.nickname})` : ""}: ${tkStats(tk)}.`;
+        } else out.innerHTML = `<span style="color:var(--red)">${h(j.error || "Không lấy được thông tin.")}</span>`;
+      });
+    } catch (err) { $("#aTk").disabled = false; out.innerHTML = `<span style="color:var(--red)">${h(err.message)}</span>`; }
   };
   $("#aPT").onclick = async () => {
     const out = $("#aPTr"); out.textContent = "Đang kiểm tra...";

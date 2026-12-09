@@ -73,6 +73,8 @@ python run.py serve                               # chạy tự động không c
 
 Mọi cài đặt đều sửa trong trang quản trị (Cài đặt, Tài khoản). Cài đặt của bạn lưu ở `data/settings.yaml`, đè lên giá trị mặc định trong `config.yaml`.
 
+**Thông tin kênh TikTok:** sau khi đăng nhập, phần mềm tự đọc @id, tên hiển thị, ảnh đại diện, số follower, lượt thích và số video của kênh, rồi điền @id vào ô "Tên kênh TikTok". Muốn cập nhật số liệu thì bấm **Cập nhật từ TikTok** ở trang Tài khoản (hoặc **Lấy từ TikTok** trong mục Sửa). Phần mềm mở Chrome của tài khoản ở chế độ ẩn khoảng 15 giây rồi tự đóng.
+
 **Kêu gọi cuối video (CTA):** mọi video đều kết thúc bằng một câu thầy nhắc thả tim, chia sẻ và theo dõi kênh, kèm thẻ kênh có nút "+ THEO DÕI" tự chuyển thành "ĐÃ THEO DÕI". Sửa câu đọc, chữ trên nút hoặc tắt ở **Cài đặt > Kêu gọi cuối video**. Mỗi tài khoản có thể đặt câu riêng trong **Tài khoản > Sửa**. Viết `{lich}` trong câu để phần mềm tự thay bằng "mỗi ngày" hoặc "mỗi tháng". Thẻ kênh lấy tên từ ô "Tên kênh TikTok" của tài khoản.
 
 ## 4. Cập nhật phần mềm

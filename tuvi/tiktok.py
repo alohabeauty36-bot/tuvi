@@ -47,12 +47,14 @@ def _sleep(a=0.6, b=1.6):
     time.sleep(random.uniform(a, b))
 
 
-def _open(profile_dir, headless=False, proxy=None):
+def _open(profile_dir, headless=False, proxy=None, hidden=False):
+    """hidden=True: Chrome vẫn chạy có giao diện (đỡ bị nghi là bot) nhưng cửa sổ nằm ngoài màn hình."""
     from playwright.sync_api import sync_playwright
     pw = sync_playwright().start()
     Path(profile_dir).mkdir(parents=True, exist_ok=True)
+    args = ["--window-position=-32000,-32000", "--window-size=1280,900"] if hidden else ["--start-maximized"]
     kw = dict(user_data_dir=str(Path(profile_dir).resolve()), headless=headless, no_viewport=True,
-              locale="vi-VN", args=["--start-maximized"])
+              locale="vi-VN", args=args)
     if proxy:
         kw["proxy"] = proxy
     try:
@@ -105,7 +107,111 @@ def _has_session(ctx):
         return False
 
 
-def login_wait(profile_dir, proxy=None, name="", cancel=None, timeout_s=900):
+# ------------------------------------------------------------------ thông tin kênh của chính tài khoản
+PASSPORT_URL = "https://www.tiktok.com/passport/web/account/info/?aid=1459&app_name=tiktok_web&device_platform=web_pc"
+
+
+def _rehydration(page):
+    """Dữ liệu TikTok nhúng sẵn trong trang (thẻ __UNIVERSAL_DATA_FOR_REHYDRATION__)."""
+    try:
+        raw = page.evaluate("() => { const e = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');"
+                            " return e ? e.textContent : null; }")
+        if raw:
+            import json
+            return (json.loads(raw) or {}).get("__DEFAULT_SCOPE__", {}) or {}
+    except Exception:
+        pass
+    return {}
+
+
+def _num(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def read_profile(ctx, page, name=""):
+    """Đọc thông tin kênh TikTok đang đăng nhập trong Chrome này: @id, tên hiển thị, ảnh đại diện,
+    follower, lượt thích, số video. Trả về dict, hoặc None nếu chưa đăng nhập."""
+    info = {}
+    # 1) Tài khoản nào đang đăng nhập (dùng phiên đăng nhập sẵn có, không cần mở trang)
+    try:
+        r = ctx.request.get(PASSPORT_URL, timeout=20000)
+        d = (r.json() or {}).get("data") or {}
+        if d.get("username"):
+            info.update(unique_id=d["username"], nickname=d.get("screen_name") or "",
+                        avatar=d.get("avatar_url") or "", user_id=str(d.get("user_id_str") or d.get("user_id") or ""))
+    except Exception as e:
+        log.debug("[%s] passport: %s", name, e)
+    # 2) Nếu chưa ra: đọc từ trang chủ TikTok
+    if not info.get("unique_id"):
+        try:
+            page.goto("https://www.tiktok.com/", wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(2500)
+            u = (_rehydration(page).get("webapp.app-context") or {}).get("user") or {}
+            if u.get("uniqueId"):
+                info.update(unique_id=u["uniqueId"], nickname=u.get("nickName") or u.get("nickname") or "",
+                            avatar=(u.get("avatarUri") or [""])[0] if isinstance(u.get("avatarUri"), list)
+                            else u.get("avatarUri") or "", user_id=str(u.get("uid") or ""))
+        except Exception as e:
+            log.debug("[%s] trang chủ: %s", name, e)
+    if not info.get("unique_id"):
+        return None
+    # 3) Trang cá nhân: tên, ảnh lớn, tiểu sử, số liệu
+    try:
+        page.goto(f"https://www.tiktok.com/@{info['unique_id']}", wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_timeout(2500)
+        ui = (_rehydration(page).get("webapp.user-detail") or {}).get("userInfo") or {}
+        u, st = ui.get("user") or {}, ui.get("stats") or ui.get("statsV2") or {}
+        if u:
+            info["nickname"] = u.get("nickname") or info.get("nickname", "")
+            info["avatar"] = u.get("avatarLarger") or u.get("avatarMedium") or info.get("avatar", "")
+            info["bio"] = u.get("signature") or ""
+            info["verified"] = bool(u.get("verified"))
+        if st:
+            info.update(followers=_num(st.get("followerCount")), following=_num(st.get("followingCount")),
+                        likes=_num(st.get("heartCount") or st.get("heart")), videos=_num(st.get("videoCount")))
+    except Exception as e:
+        log.debug("[%s] trang cá nhân: %s", name, e)
+    # 4) Tải ảnh đại diện (dùng chung phiên, proxy của tài khoản)
+    if info.get("avatar"):
+        try:
+            r = ctx.request.get(info["avatar"], timeout=20000)
+            if r.ok:
+                info["avatar_bytes"] = r.body()
+        except Exception as e:
+            log.debug("[%s] ảnh đại diện: %s", name, e)
+    return info
+
+
+def fetch_profile(profile_dir, proxy=None, name=""):
+    """Mở Chrome của tài khoản (cửa sổ ẩn ngoài màn hình), đọc thông tin kênh rồi đóng lại."""
+    pw, ctx, page = _open(profile_dir, headless=False, proxy=proxy, hidden=True)
+    try:
+        if not _has_session(ctx):
+            return None
+        return read_profile(ctx, page, name)
+    finally:
+        try:
+            _close(pw, ctx)
+        except Exception:
+            pass
+
+
+def _grab_info(ctx, page, name, info_out):
+    if info_out is None or not ctx.pages:
+        return
+    try:
+        log.info("[%s] Đang lấy thông tin kênh TikTok...", name)
+        info = read_profile(ctx, ctx.pages[-1], name)
+        if info:
+            info_out.update(info)
+    except Exception as e:
+        log.warning("[%s] Không lấy được thông tin kênh: %s", name, short_err(e))
+
+
+def login_wait(profile_dir, proxy=None, name="", cancel=None, timeout_s=900, info_out=None):
     """Mở Chrome tới trang đăng nhập TikTok, tự nhận ra khi đã đăng nhập xong rồi đóng lại."""
     pw, ctx, page = _open(profile_dir, headless=False, proxy=proxy)
     try:
@@ -114,6 +220,7 @@ def login_wait(profile_dir, proxy=None, name="", cancel=None, timeout_s=900):
             _sleep(2, 3)
             if "login" not in page.url:
                 log.info("[%s] Tài khoản đã đăng nhập sẵn.", name)
+                _grab_info(ctx, page, name, info_out)
                 return True
         page.goto(LOGIN_URL, wait_until="domcontentloaded")
         log.info("[%s] Đang chờ bạn đăng nhập TikTok trên cửa sổ Chrome vừa mở...", name)
@@ -128,6 +235,7 @@ def login_wait(profile_dir, proxy=None, name="", cancel=None, timeout_s=900):
             if _has_session(ctx):
                 log.info("[%s] Đăng nhập thành công, đang lưu phiên...", name)
                 time.sleep(4)
+                _grab_info(ctx, page, name, info_out)
                 return True
             time.sleep(2)
         log.info("[%s] Hết thời gian chờ đăng nhập.", name)
