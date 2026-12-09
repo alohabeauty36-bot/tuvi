@@ -251,6 +251,8 @@ def account_public(a, c=None):
         "golden_hours": a["golden_hours"], "content": a["content"], "tuoi_count": a.get("tuoi_count", 0),
         "voice": a.get("voice", ""), "style": a.get("style", "thay"), "mode": a.get("mode", "post"),
         "logged_in": core.is_logged_in(a), "login_state": s.get("login"), "last_post": s.get("last_post"),
+        "chrome_open": a["name"] in OPEN_PROFILES and OPEN_PROFILES[a["name"]].status == "running",
+        "busy": core.account_busy(a["name"]),
         "proxy_check": s.get("proxy_check"),
     }
 
@@ -417,8 +419,36 @@ def api_account_delete(name: str, remove_profile: bool = False):
 @app.post("/api/accounts/{name}/login")
 def api_account_login(name: str):
     acc = accounts_mod.find(core.get_accounts(cfg()), name)
+    if core.account_busy(name):
+        raise HTTPException(400, f"Chrome của {name} đang mở. Hãy đóng cửa sổ đó trước.")
     job = start_job("login", f"Đăng nhập {name}", lambda job: core.login_account(acc, job.cancel))
     return job.to_dict()
+
+
+OPEN_PROFILES = {}
+
+
+@app.post("/api/accounts/{name}/open")
+def api_account_open(name: str, p: dict = Body(default={})):
+    acc = accounts_mod.find(core.get_accounts(cfg()), name)
+    j = OPEN_PROFILES.get(name)
+    if j and j.status == "running":
+        raise HTTPException(400, f"Chrome của {name} đang mở rồi.")
+    if core.account_busy(name):
+        raise HTTPException(400, f"Chrome của {name} đang được dùng để đăng video. Thử lại sau ít phút.")
+    url = {"studio": None, "home": "https://www.tiktok.com/", "upload": "https://www.tiktok.com/tiktokstudio/upload"}.get(
+        p.get("page") or "studio")
+    job = start_job("open", f"Chrome của {name}", lambda job: core.open_account(acc, job.cancel, url))
+    OPEN_PROFILES[name] = job
+    return job.to_dict()
+
+
+@app.post("/api/accounts/{name}/close")
+def api_account_close(name: str):
+    j = OPEN_PROFILES.get(name)
+    if j and j.status == "running":
+        j.cancel.set()
+    return {"ok": True}
 
 
 @app.post("/api/accounts/{name}/logout")

@@ -13,6 +13,7 @@ log = logging.getLogger(__name__)
 
 UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload?from=webapp"
 LOGIN_URL = "https://www.tiktok.com/login"
+STUDIO_URL = "https://www.tiktok.com/tiktokstudio/content"
 
 SEL = {
     "file_input": 'input[type="file"]',
@@ -131,6 +132,41 @@ def login_wait(profile_dir, proxy=None, name="", cancel=None, timeout_s=900):
             time.sleep(2)
         log.info("[%s] Hết thời gian chờ đăng nhập.", name)
         return False
+    finally:
+        try:
+            _close(pw, ctx)
+        except Exception:
+            pass
+
+
+def open_profile(profile_dir, proxy=None, name="", url=None, cancel=None, max_hours=8):
+    """Mở Chrome của tài khoản cho người dùng tự thao tác. Chờ tới khi đóng hết cửa sổ (hoặc bấm Đóng trên
+    trang quản trị). Trả về True/False = còn đăng nhập hay không, None nếu không xác định."""
+    pw, ctx, page = _open(profile_dir, headless=False, proxy=proxy)
+    logged = None
+    try:
+        try:
+            page.goto(url or STUDIO_URL, wait_until="domcontentloaded", timeout=60000)
+        except Exception as e:
+            log.warning("[%s] Không mở được trang TikTok: %s", name, short_err(e))
+        log.info("[%s] Đã mở Chrome của tài khoản. Đóng cửa sổ Chrome khi dùng xong.", name)
+        t0 = time.time()
+        while time.time() - t0 < max_hours * 3600:
+            if cancel is not None and cancel.is_set():
+                break
+            try:
+                pages = ctx.pages
+            except Exception:
+                break
+            if not pages:
+                break
+            try:
+                logged = _has_session(ctx)
+                pages[-1].wait_for_timeout(1500)  # để Playwright cập nhật trạng thái cửa sổ
+            except Exception:
+                time.sleep(0.5)
+        log.info("[%s] Đã đóng Chrome của tài khoản.", name)
+        return logged
     finally:
         try:
             _close(pw, ctx)

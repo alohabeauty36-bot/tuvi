@@ -18,6 +18,18 @@ log = logging.getLogger("apptuvi")
 RENDER_LOCK = threading.RLock()   # mỗi lúc chỉ dựng 1 video (đỡ quá tải CPU)
 BROWSER_LOCK = threading.RLock()  # mỗi lúc chỉ mở 1 Chrome
 PRODUCE_LOCK = threading.Lock()   # không chạy 2 lô làm video cùng lúc
+_acc_locks = {}
+_acc_locks_guard = threading.Lock()
+
+
+def account_lock(name):
+    """Mỗi tài khoản 1 khóa: Chrome profile chỉ mở được 1 nơi một lúc (đăng tự động / đăng nhập / mở tay)."""
+    with _acc_locks_guard:
+        return _acc_locks.setdefault(name, threading.Lock())
+
+
+def account_busy(name):
+    return account_lock(name).locked()
 
 
 def setup_logging():
@@ -329,11 +341,19 @@ def post_row(cfg, st, row, acc):
     if not Path(row["path"]).exists():
         st.mark(row["id"], "failed", "Không thấy file video")
         return False
-    with BROWSER_LOCK:
-        st.mark(row["id"], "posting")
-        ok, msg = tiktok.upload(row["path"], row["caption"], json.loads(row["hashtags"] or "[]"), acc["profile_dir"],
-                                headless=acc.get("headless", False), mode=acc.get("mode", "post"),
-                                ai_label=acc.get("ai_label", True), shots_dir=ROOT / "logs", proxy=acc["proxy_cfg"])
+    lk = account_lock(acc["name"])
+    if not lk.acquire(timeout=120):
+        log.warning("[%s] Chrome của tài khoản đang được mở, chưa đăng được.", acc["name"])
+        return False
+    try:
+        with BROWSER_LOCK:
+            st.mark(row["id"], "posting")
+            ok, msg = tiktok.upload(row["path"], row["caption"], json.loads(row["hashtags"] or "[]"),
+                                    acc["profile_dir"], headless=acc.get("headless", False),
+                                    mode=acc.get("mode", "post"), ai_label=acc.get("ai_label", True),
+                                    shots_dir=ROOT / "logs", proxy=acc["proxy_cfg"])
+    finally:
+        lk.release()
     if ok:
         st.mark(row["id"], "posted")
         set_account_state(acc["name"], login="ok", last_post=dt.datetime.now().isoformat(timespec="seconds"))
@@ -367,6 +387,8 @@ def tick(cfg, st, now=None):
             if now > slot + window:
                 st.mark_slot(dkey, h, "missed", account=acc["name"])
             elif now >= slot:
+                if account_busy(acc["name"]):
+                    continue  # bạn đang mở Chrome của tài khoản này -> chờ đóng rồi đăng (nếu còn trong khung giờ)
                 row = st.next_ready(now, acc["name"])
                 if not row:
                     st.mark_slot(dkey, h, "empty", note="Không có video sẵn sàng", account=acc["name"])
@@ -400,11 +422,33 @@ def serve(cfg, st):
 def login_account(acc, cancel=None):
     """Mở Chrome của tài khoản, chờ người dùng đăng nhập xong thì tự đóng. Trả về True nếu thành công."""
     from . import tiktok
-    with BROWSER_LOCK:
+    lk = account_lock(acc["name"])
+    if not lk.acquire(blocking=False):
+        raise RuntimeError(f"Chrome của {acc['name']} đang mở. Hãy đóng cửa sổ đó trước.")
+    try:
         ok = tiktok.login_wait(acc["profile_dir"], proxy=acc["proxy_cfg"], name=acc["name"], cancel=cancel)
+    finally:
+        lk.release()
     set_account_state(acc["name"], login="ok" if ok else account_state(acc["name"]).get("login"),
                       login_checked=dt.datetime.now().isoformat(timespec="seconds"))
     return ok
+
+
+def open_account(acc, cancel=None, url=None):
+    """Mở Chrome riêng của tài khoản để bạn tự xem/duyệt. Trả về khi bạn đóng cửa sổ."""
+    from . import tiktok
+    lk = account_lock(acc["name"])
+    if not lk.acquire(blocking=False):
+        raise RuntimeError(f"Chrome của {acc['name']} đang được dùng (đang đăng video hoặc đang mở). Thử lại sau.")
+    try:
+        logged = tiktok.open_profile(acc["profile_dir"], proxy=acc["proxy_cfg"], name=acc["name"],
+                                     url=url or tiktok.STUDIO_URL, cancel=cancel)
+    finally:
+        lk.release()
+    if logged is not None:
+        set_account_state(acc["name"], login="ok" if logged else "expired",
+                          login_checked=dt.datetime.now().isoformat(timespec="seconds"))
+    return {"logged_in": logged}
 
 
 def do_login(cfg, account=None, missing=False):

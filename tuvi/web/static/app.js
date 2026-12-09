@@ -46,6 +46,8 @@ const P = {
   out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
   power: '<path d="M12 3v8"/><path d="M6.3 7a8 8 0 1011.4 0"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  chrome: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01M9 6.5h.01"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
 };
 const ic = (n, cls = "") => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ""}</svg>`;
 
@@ -152,7 +154,7 @@ async function refreshJobs() {
     S.jobs = jobs;
     for (const j of jobs) {
       if (prev[j.id] === "running" && j.status !== "running") {
-        if (j.status === "done") toast(`Xong: ${j.title}`);
+        if (j.status === "done") toast(j.kind === "open" ? `Đã đóng ${j.title}` : `Xong: ${j.title}`);
         else toast(`${j.title}: ${j.error || "lỗi"}`, "err");
         const cb = S.jobWatch[j.id];
         if (cb) { delete S.jobWatch[j.id]; cb(j); }
@@ -178,7 +180,7 @@ function renderJobs() {
     pop.innerHTML = S.jobs.length ? S.jobs.map((j) => `
       <div class="job ${j.status}">
         <div class="job-h">${ic(j.status === "running" ? "load" : j.status === "done" ? "check" : "alert")}<b>${h(j.title)}</b>
-        ${j.status === "running" && j.kind === "login" ? `<button class="btn sm" data-cancel="${j.id}">Hủy</button>` : ""}</div>
+        ${j.status === "running" && (j.kind === "login" || j.kind === "open") ? `<button class="btn sm" data-cancel="${j.id}">${j.kind === "open" ? "Đóng" : "Hủy"}</button>` : ""}</div>
         <div class="ln">${h(j.status === "error" ? j.error : (j.lines.slice(-2).join("\n") || (j.status === "done" ? "Đã xong" : "Đang bắt đầu...")))}</div>
       </div>`).join("") : `<div class="empty"><p>Chưa có việc nào chạy nền.</p></div>`;
     $$("[data-cancel]", pop).forEach((b) => b.onclick = () => api(`/api/jobs/${b.dataset.cancel}/cancel`, { method: "POST" }));
@@ -548,13 +550,15 @@ async function pageAccounts(v) {
         : `<div class="cell-stack"><span class="small muted">Không dùng</span>${pc?.ok ? `<span class="small muted">IP máy ${h(pc.ip)}</span>` : ""}</div>`;
       return `<tr>
         <td><div class="acc">${avatar(a.name)}<div><b>${h(a.name)}</b><span>${h(a.channel_name || "")}</span></div></div></td>
-        <td><div class="cell-stack">${a.logged_in ? pill("ok", "Đã đăng nhập") : pill("ready", "Cần đăng nhập")}<label class="switch small"><input type="checkbox" data-en="${h(a.name)}" ${a.enabled ? "checked" : ""}><span class="tr"></span>${a.enabled ? "Đang bật" : "Đang tắt"}</label></div></td>
+        <td><div class="cell-stack">${a.logged_in ? pill("ok", "Đã đăng nhập") : pill("ready", "Cần đăng nhập")}${a.chrome_open ? pill("due", "Chrome đang mở") : a.busy ? pill("posting", "Đang dùng") : ""}<label class="switch small"><input type="checkbox" data-en="${h(a.name)}" ${a.enabled ? "checked" : ""}><span class="tr"></span>${a.enabled ? "Đang bật" : "Đang tắt"}</label></div></td>
         <td>${proxyCell}</td>
         <td class="hours"><div class="chips">${a.golden_hours.map((x) => `<span class="chip time">${h(x)}</span>`).join("")}</div></td>
         <td><div class="cell-stack"><div class="chips">${a.content.map((c) => `<span class="chip">${h(CONTENT[c])}${c === "tuoi" ? ` ×${a.tuoi_count}` : ""}</span>`).join("")}</div><span class="small muted">${h(STYLE[a.style])}, giọng ${h(a.voice || "mặc định")}</span></div></td>
         <td>${pill(a.mode === "post" ? "ok" : "planned", MODE[a.mode])}</td>
         <td><div class="actions">
-          <button class="btn sm" data-login="${h(a.name)}">${ic("key")}${a.logged_in ? "Đăng nhập lại" : "Đăng nhập"}</button>
+          ${a.chrome_open ? `<button class="btn sm gold" data-close-chrome="${h(a.name)}">${ic("x")}Đóng Chrome</button>`
+            : `<div class="menu-wrap"><button class="btn sm" data-open-chrome="${h(a.name)}" aria-haspopup="true" ${a.busy ? "disabled title=\"Đang đăng video\"" : ""}>${ic("chrome")}Mở Chrome${ic("down", "caret")}</button></div>`}
+          <button class="btn sm" data-login="${h(a.name)}" ${a.chrome_open || a.busy ? "disabled" : ""}>${ic("key")}${a.logged_in ? "Đăng nhập lại" : "Đăng nhập"}</button>
           <button class="btn sm ghost" data-edit="${h(a.name)}" aria-label="Sửa ${h(a.name)}">${ic("edit")}Sửa</button>
         </div></td></tr>`;
     }).join("")}</tbody></table>`;
@@ -563,13 +567,37 @@ async function pageAccounts(v) {
   $$("[data-edit]", v).forEach((b) => b.onclick = () => accountForm(accs.find((a) => a.name === b.dataset.edit), data));
   $$("[data-login]", v).forEach((b) => b.onclick = () => loginFlow(b.dataset.login));
   $$("[data-proxy]", v).forEach((b) => b.onclick = () => proxyCheck(b.dataset.proxy, b));
+  $$("[data-open-chrome]", v).forEach((b) => b.onclick = (e) => { e.stopPropagation(); chromeMenu(b); });
+  $$("[data-close-chrome]", v).forEach((b) => b.onclick = async () => { await api(`/api/accounts/${b.dataset.closeChrome}/close`, { method: "POST" }); toast("Đang đóng Chrome..."); });
   $$("[data-en]", v).forEach((c) => c.onchange = async () => {
     const a = accs.find((x) => x.name === c.dataset.en);
     await api(`/api/accounts/${a.name}`, { method: "PUT", body: { ...a, enabled: c.checked } });
     toast(c.checked ? `Đã bật ${a.name}` : `Đã tắt ${a.name}`); route.reload();
   });
   if (qparam("add")) accountForm(null, data);
-  route.onJob = (j) => { if (j.kind === "login") route.reload(); };
+  route.onJob = (j) => { if (j.kind === "login" || j.kind === "open") route.reload(); };
+}
+
+function chromeMenu(btn) {
+  $$(".menu").forEach((m) => m.remove());
+  const name = btn.dataset.openChrome;
+  const m = document.createElement("div");
+  m.className = "menu";
+  m.setAttribute("role", "menu");
+  m.innerHTML = [["studio", "TikTok Studio", "Xem bài đã đăng và bản nháp"], ["home", "Trang TikTok", "Lướt TikTok như bình thường"], ["upload", "Trang đăng video", "Tự đăng một video bằng tay"]]
+    .map(([k, t, d]) => `<button role="menuitem" data-p="${k}"><b>${t}</b><span>${d}</span></button>`).join("");
+  btn.parentElement.appendChild(m);
+  $$("button", m).forEach((x) => x.onclick = async (e) => {
+    e.stopPropagation(); m.remove();
+    try {
+      const job = await api(`/api/accounts/${name}/open`, { method: "POST", body: { page: x.dataset.p } });
+      watchJob(job, () => {});
+      toast(`Đã mở Chrome của ${name}. Đóng cửa sổ Chrome khi dùng xong, phần mềm sẽ không tự đăng lên ${name} trong lúc này.`);
+      setTimeout(() => route.current === "accounts" && route.reload(), 1500);
+    } catch (err) { toast(err.message, "err"); }
+  });
+  $("button", m).focus();
+  setTimeout(() => document.addEventListener("click", () => m.remove(), { once: true }), 0);
 }
 
 function accountForm(a, data) {
