@@ -75,6 +75,8 @@ Mọi cài đặt đều sửa trong trang quản trị (Cài đặt, Tài kho�
 
 **Thông tin kênh TikTok:** sau khi đăng nhập, phần mềm tự đọc @id, tên hiển thị, ảnh đại diện, số follower, lượt thích và số video của kênh, rồi điền @id vào ô "Tên kênh TikTok". Muốn cập nhật số liệu thì bấm **Cập nhật từ TikTok** ở trang Tài khoản (hoặc **Lấy từ TikTok** trong mục Sửa). Phần mềm mở Chrome của tài khoản ở chế độ ẩn khoảng 15 giây rồi tự đóng.
 
+**AI viết lại câu chữ với Claude:** vào **Cài đặt > AI viết lại câu chữ**, chọn Anthropic Claude, chọn model, dán API key rồi bấm **Thử kết nối**. Nên dùng **Claude Sonnet 5.5** (mặc định): câu tiếng Việt tự nhiên, nhanh, mỗi video tốn khoảng 1–2 xu Mỹ. **Haiku 5.5** rẻ hơn nhiều, hợp khi làm rất nhiều video. **Opus 5.5** viết trau chuốt nhất nhưng giá gấp đôi Sonnet. Phần mềm gọi Claude ở mức suy nghĩ thấp và chỉ gửi phần lời mà kiểu video thật sự dùng, nên nhanh và ít tốn token. AI lỗi thì phần mềm tự dùng kịch bản gốc.
+
 **Kêu gọi cuối video (CTA):** mọi video đều kết thúc bằng một câu thầy nhắc thả tim, chia sẻ và theo dõi kênh, kèm thẻ kênh có nút "+ THEO DÕI" tự chuyển thành "ĐÃ THEO DÕI". Sửa câu đọc, chữ trên nút hoặc tắt ở **Cài đặt > Kêu gọi cuối video**. Mỗi tài khoản có thể đặt câu riêng trong **Tài khoản > Sửa**. Viết `{lich}` trong câu để phần mềm tự thay bằng "mỗi ngày" hoặc "mỗi tháng". Thẻ kênh lấy tên từ ô "Tên kênh TikTok" của tài khoản.
 
 ## 4. Cập nhật phần mềm

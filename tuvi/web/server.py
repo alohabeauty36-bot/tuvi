@@ -20,7 +20,7 @@ from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import accounts as accounts_mod, core, scriptgen, trends, updater
+from .. import accounts as accounts_mod, core, llm, scriptgen, trends, updater
 from ..knowledge import ANIMAL, CHI, EMOJI, HOURS, day_info, lunar_month_name
 from ..scriptgen import lunar_day_word
 
@@ -702,7 +702,20 @@ def api_settings():
     c = cfg()
     key = (c.get("llm", {}) or {}).get("api_key", "")
     c.setdefault("llm", {})["api_key"] = ("•" * 8 + key[-4:]) if key else ""
-    return {"settings": c, "voices": core.voice_presets((c.get("tts", {}) or {}).get("mode", "v3turbo"))}
+    return {"settings": c, "voices": core.voice_presets((c.get("tts", {}) or {}).get("mode", "v3turbo")),
+            "llm_models": llm.CLAUDE_MODELS}
+
+
+@app.post("/api/llm/test")
+def api_llm_test(p: dict = Body(...)):
+    """Thử kết nối AI với cài đặt đang nhập trên màn hình (chưa cần lưu)."""
+    saved = cfg().get("llm", {}) or {}
+    c = {**saved, "provider": p.get("provider") or saved.get("provider"), "model": p.get("model", saved.get("model"))}
+    k = str(p.get("api_key") or "")
+    c["api_key"] = saved.get("api_key", "") if (not k or k.startswith("•")) else k
+    if c["provider"] in (None, "", "none"):
+        return {"ok": False, "error": "Chưa chọn nhà cung cấp AI."}
+    return llm.test(c)
 
 
 @app.put("/api/settings")

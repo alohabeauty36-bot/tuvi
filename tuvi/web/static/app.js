@@ -754,7 +754,7 @@ async function pageTrends(v) {
 
 // ================================================================== CÀI ĐẶT
 async function pageSettings(v) {
-  const { settings: s, voices } = await api("/api/settings");
+  const { settings: s, voices, llm_models: llmModels } = await api("/api/settings");
   const o = JSON.parse(JSON.stringify(s));
   ["video", "tts", "llm", "trends", "schedule", "tiktok", "cta"].forEach((k) => o[k] = o[k] || {});
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="tr"></span><span>${label}</span></label>`;
@@ -794,8 +794,9 @@ async function pageSettings(v) {
     </section>
     <section class="panel sec" id="s-ai"><div class="panel-h"><h2>AI viết lại câu chữ</h2><span class="sub">Không bắt buộc</span></div>
       ${row("Nhà cung cấp", "AI viết lại lời thoại cho đa dạng, đỡ bị coi là nội dung lặp. Ngày tháng và can chi vẫn do phần mềm tính.", `<select class="input" id="lProv"><option value="none">Không dùng</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option></select>`)}
-      ${row("Model", "Để trống để dùng model mặc định của nhà cung cấp.", `<input class="input" id="lModel" value="${h(o.llm.model || "")}">`)}
-      ${row("API key", "Khóa chỉ lưu trên máy này, trong thư mục data, không bị đẩy lên GitHub.", `<input class="input" id="lKey" type="password" autocomplete="off" value="${h(o.llm.api_key || "")}" placeholder="Dán API key">`)}
+      <div class="srow" id="lModelRow"><div class="lab"><b>Model</b><span id="lModelHelp"></span></div><div id="lModelBox"></div></div>
+      <div class="srow" id="lKeyRow"><div class="lab"><b>API key</b><span>Khóa chỉ lưu trên máy này, trong thư mục data, không bị đẩy lên GitHub.<span id="lKeyHelp"></span></span></div><div><input class="input" id="lKey" type="password" autocomplete="off" value="${h(o.llm.api_key || "")}" placeholder="Dán API key">
+        <div class="row" style="margin-top:8px"><button class="btn sm" id="lTest">${ic("refresh")}Thử kết nối</button></div><div class="help" id="lTestR"></div></div></div>
     </section>
     <section class="panel sec" id="s-trend"><div class="panel-h"><h2>Nguồn xu hướng</h2></div>
       ${row("Quét chủ đề hot", "Đọc tin tức và gợi ý tìm kiếm để chọn con giáp làm video.", sw("rOn", o.trends.enabled !== false, "Bật"))}
@@ -815,9 +816,39 @@ async function pageSettings(v) {
   const segSet = (id, val) => $$(`#${id} button`).forEach((b) => b.classList.toggle("on", b.dataset.v === val));
   $("#tEngine").value = o.tts.engine || "vieneu";
   $("#lProv").value = o.llm.provider || "none";
+  const CLAUDE = llmModels || [];
+  let llmModel = o.llm.model || "";
+  const drawModel = () => {
+    const prov = $("#lProv").value;
+    $("#lModelRow").hidden = $("#lKeyRow").hidden = prov === "none";
+    if (prov === "anthropic") {
+      if (!CLAUDE.some((m) => m.id === llmModel)) llmModel = CLAUDE[0]?.id || "";
+      $("#lModelHelp").textContent = "Viết lại lời thoại là việc nhẹ, phần mềm gọi Claude ở mức suy nghĩ thấp nên nhanh và tiết kiệm. Mỗi video tốn khoảng 1–2 xu Mỹ với Sonnet 5.5.";
+      $("#lKeyHelp").innerHTML = ` Lấy key tại <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>.`;
+      $("#lModelBox").innerHTML = `<div class="tiles" id="lModels">${CLAUDE.map((m) => `<button class="tile ${m.id === llmModel ? "on" : ""}" data-m="${h(m.id)}"><em class="tag">${h(m.tag)}</em><b>${h(m.name)}</b><span>${h(m.desc)}</span></button>`).join("")}</div>`;
+      $$("#lModels .tile").forEach((b) => b.onclick = () => { llmModel = b.dataset.m; drawModel(); dirty(); });
+    } else {
+      if (CLAUDE.some((m) => m.id === llmModel)) llmModel = "";
+      $("#lModelHelp").textContent = "Để trống để dùng model mặc định của nhà cung cấp.";
+      $("#lKeyHelp").textContent = "";
+      $("#lModelBox").innerHTML = `<input class="input" id="lModel" value="${h(llmModel)}">`;
+      $("#lModel").oninput = (e) => { llmModel = e.target.value.trim(); dirty(); };
+    }
+  };
+  $("#lProv").addEventListener("change", drawModel);
+  $("#lTest").onclick = async () => {
+    const out = $("#lTestR"); $("#lTest").disabled = true; out.textContent = "Đang gửi thử một câu ngắn...";
+    try {
+      const r = await api("/api/llm/test", { method: "POST", body: { provider: $("#lProv").value, model: llmModel, api_key: $("#lKey").value } });
+      out.innerHTML = r.ok ? `<span style="color:var(--jade);font-weight:600">Kết nối được.</span> ${h(r.model)} trả lời sau ${String(r.seconds).replace(".", ",")} giây: “${h(r.sample)}”`
+        : `<span style="color:var(--red);font-weight:600">Chưa dùng được.</span> ${h(r.error)}`;
+    } catch (e) { out.innerHTML = `<span style="color:var(--red)">${h(e.message)}</span>`; }
+    $("#lTest").disabled = false;
+  };
   segSet("tMode", o.tts.mode || "v3turbo");
   segSet("vStyle", o.video.style || "thay");
   const dirty = (e) => { if (e && e.target && e.target.id === "xAuto") return; $("#saveBar").hidden = false; $("#saveBar").dataset.dirty = "1"; };
+  drawModel();
   $$(".seg", v).forEach((sg) => $$("button", sg).forEach((b) => b.onclick = () => { segSet(sg.id, b.dataset.v); dirty(); }));
   $$("input,select,textarea", v).forEach((el) => { if (el.id === "xAuto" || el.id === "xUpd") return; el.addEventListener("input", dirty); el.addEventListener("change", dirty); });
   $$(".range", v).forEach((r) => { const i = $("input", r), out = $("output", r); const upd = () => out.textContent = Math.round(i.value * 100) + "%"; i.addEventListener("input", upd); upd(); });
@@ -866,7 +897,7 @@ async function pageSettings(v) {
       video: { style: segVal("vStyle"), music_gain: +$("#vMusic").value, sfx: $("#vSfx").checked, sfx_gain: +$("#vSfxGain").value, workers: +$("#vWorkers").value },
       schedule: { produce_at: $("#pAt").value, window_minutes: +$("#pWin").value, golden_hours: list($("#pHours").value) },
       tiktok: { enabled: $("#kOn").checked, headless: !$("#kShow").checked, ai_label: $("#kAi").checked },
-      llm: { provider: $("#lProv").value, model: $("#lModel").value, api_key: $("#lKey").value },
+      llm: { provider: $("#lProv").value, model: llmModel, api_key: $("#lKey").value },
       trends: { enabled: $("#rOn").checked, queries: list($("#rQ").value) },
       cta: { enabled: $("#cOn").checked, button: $("#cBtn").value.trim(), lines: $("#cLines").value.split("\n").map((x) => x.trim()).filter(Boolean) },
     };

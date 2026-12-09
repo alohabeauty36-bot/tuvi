@@ -158,7 +158,7 @@ def build_and_render(cfg, script, out_dir, trend_note="", acc=None):
 def _build_and_render(cfg, script, out_dir, trend_note="", acc=None):
     from .composer import make_video
     from . import cta
-    script = llm.polish(script, cfg.get("llm", {}), trend_note)
+    script = llm.polish(script, cfg.get("llm", {}), trend_note, style=vcfg(cfg, acc).get("style"))
     out = Path(out_dir) / f"{script['key']}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
     channel = (acc or {}).get("channel_name", cfg.get("channel_name", ""))

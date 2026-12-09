@@ -9,9 +9,24 @@ import logging
 import os
 import re
 
+import time
+
 import requests
 
 log = logging.getLogger(__name__)
+
+# Model Claude cho việc viết lại câu chữ. Việc này đơn giản (sửa lời, giữ dữ kiện) nên dùng effort "low":
+# nhanh, ít token mà câu tiếng Việt vẫn tự nhiên.
+CLAUDE_MODELS = [
+    {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "tag": "Khuyên dùng",
+     "desc": "Câu tiếng Việt tự nhiên, nhanh, giá vừa phải ($2 / $10 mỗi triệu token)."},
+    {"id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "tag": "Tiết kiệm",
+     "desc": "Rẻ và nhanh nhất, câu chữ đơn giản hơn. Hợp khi làm rất nhiều video."},
+    {"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "tag": "Cao cấp",
+     "desc": "Viết trau chuốt nhất nhưng giá gấp đôi Sonnet và chậm hơn ($4 / $20)."},
+]
+CLAUDE_DEFAULT = "claude-sonnet-5-5"
+DEFAULT_MODEL = {"anthropic": CLAUDE_DEFAULT, "gemini": "gemini-2.5-flash", "openai": "gpt-4o-mini"}
 
 EDITABLE = {
     "intro": ["voice"],
@@ -42,7 +57,12 @@ Trả về DUY NHẤT một JSON cùng cấu trúc như đầu vào (cùng số 
 {payload}"""
 
 
-def _payload(script):
+def _payload(script, style=None):
+    """Chỉ gửi phần mà kiểu video thật sự dùng: kiểu Thầy tử vi chỉ đọc "beats", kiểu Vũ trụ chỉ dùng "scenes".
+    Gửi ít hơn = AI trả lời nhanh hơn, tốn ít token hơn."""
+    if style == "thay" and script.get("beats"):
+        return {"caption": script["caption"],
+                "beats": [{"i": i, "label": b["label"], "text": b["text"]} for i, b in enumerate(script["beats"])]}
     items = []
     for i, sc in enumerate(script["scenes"]):
         d = {"i": i, "type": sc["type"]}
@@ -51,10 +71,7 @@ def _payload(script):
         if sc["type"] == "ranking":
             d["notes"] = [it["note"] for it in sc["items"]]
         items.append(d)
-    out = {"caption": script["caption"], "scenes": items}
-    if script.get("beats"):
-        out["beats"] = [{"i": i, "label": b["label"], "text": b["text"]} for i, b in enumerate(script["beats"])]
-    return out
+    return {"caption": script["caption"], "scenes": items}
 
 
 def _extract_json(text):
@@ -86,14 +103,64 @@ def _call(cfg, prompt):
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"]
     if provider == "anthropic":
-        model = model or "claude-sonnet-5-5"
-        r = requests.post("https://api.anthropic.com/v1/messages",
-                          headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
-                          json={"model": model, "max_tokens": 4000,
-                                "messages": [{"role": "user", "content": prompt}]}, timeout=timeout)
-        r.raise_for_status()
-        return "".join(b.get("text", "") for b in r.json()["content"])
+        return _call_claude(key, model or CLAUDE_DEFAULT, prompt, cfg.get("effort") or "low", timeout)
     raise ValueError(f"provider không hỗ trợ: {provider}")
+
+
+class LLMError(Exception):
+    pass
+
+
+def _claude_error(r):
+    try:
+        e = r.json().get("error", {})
+        msg, typ = e.get("message", ""), e.get("type", "")
+    except Exception:
+        msg, typ = r.text[:200], ""
+    hint = {401: "API key Claude không đúng hoặc đã bị thu hồi.",
+            403: "API key không có quyền dùng model này.",
+            404: "Không có model này. Chọn lại model trong Cài đặt.",
+            429: "Vượt giới hạn gọi API hoặc tài khoản hết tiền. Kiểm tra trên console.anthropic.com.",
+            529: "Máy chủ Claude đang quá tải, thử lại sau."}.get(r.status_code, "")
+    return LLMError(f"{hint or 'Claude báo lỗi'} (mã {r.status_code}{', ' + typ if typ else ''}: {msg[:160]})")
+
+
+def _call_claude(key, model, prompt, effort="low", timeout=90):
+    if not key:
+        raise LLMError("Chưa nhập API key của Claude.")
+    body = {"model": model, "max_tokens": 6000, "messages": [{"role": "user", "content": prompt}]}
+    if effort:
+        body["output_config"] = {"effort": effort}
+    headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+    for attempt in range(3):
+        r = requests.post("https://api.anthropic.com/v1/messages", headers=headers, json=body, timeout=timeout)
+        if r.status_code == 400 and "output_config" in body and ("output_config" in r.text or "effort" in r.text):
+            body.pop("output_config")  # model cũ không nhận effort -> gửi lại không có
+            continue
+        if r.status_code in (429, 500, 502, 503, 529) and attempt < 2:
+            time.sleep(4 * (attempt + 1))
+            continue
+        if not r.ok:
+            raise _claude_error(r)
+        data = r.json()
+        u = data.get("usage") or {}
+        log.info("Claude %s viết lại xong (%s token vào, %s token ra)", model, u.get("input_tokens"),
+                 u.get("output_tokens"))
+        return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+    raise _claude_error(r)
+
+
+def test(cfg):
+    """Thử kết nối AI bằng một câu rất ngắn. Trả về {ok, model, seconds} hoặc {ok: False, error}."""
+    t0 = time.time()
+    provider = cfg.get("provider", "none")
+    try:
+        txt = _call(cfg, 'Viết lại cho tự nhiên rồi trả về DUY NHẤT JSON {"text": "..."}: "Chúc bạn một ngày bình an."')
+        out = _extract_json(txt)
+        return {"ok": True, "model": cfg.get("model") or DEFAULT_MODEL.get(provider, ""),
+                "seconds": round(time.time() - t0, 1), "sample": str(out.get("text", ""))[:120]}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:300]}
 
 
 def _clean_voice(s):
@@ -102,17 +169,18 @@ def _clean_voice(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
-def polish(script, cfg, trend_note=""):
+def polish(script, cfg, trend_note="", style=None):
     if not cfg or cfg.get("provider", "none") in ("none", "", None):
         return script
     try:
+        payload = _payload(script, style)
         prompt = PROMPT.format(**LIMITS, facts=json.dumps(script.get("facts", {}), ensure_ascii=False, default=str),
                                trend=trend_note or "(không có)",
-                               payload=json.dumps(_payload(script), ensure_ascii=False))
+                               payload=json.dumps(payload, ensure_ascii=False))
         out = _extract_json(_call(cfg, prompt))
         new = copy.deepcopy(script)
-        scenes = out.get("scenes", [])
-        if len(scenes) != len(new["scenes"]):
+        scenes = out.get("scenes", []) if "scenes" in payload else []
+        if "scenes" in payload and len(scenes) != len(new["scenes"]):
             raise ValueError("AI trả về sai số cảnh")
         for sc_new in scenes:
             i = int(sc_new["i"])
