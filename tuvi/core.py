@@ -32,6 +32,13 @@ def setup_logging():
     if getattr(root, "_apptuvi", False):
         return
     root._apptuvi = True
+    # thư viện tải model/HTTP ghi rất nhiều dòng không cần thiết
+    for name in ("httpx", "httpx2", "httpcore", "urllib3", "filelock", "huggingface_hub", "hpack"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    logging.getLogger("huggingface_hub.utils._http").setLevel(logging.ERROR)
+    # Windows: trình duyệt ngắt kết nối khi xem video -> lỗi 10054 vô hại
+    logging.getLogger("asyncio").addFilter(
+        lambda r: not (r.exc_info and isinstance(r.exc_info[1], (ConnectionResetError, ConnectionAbortedError))))
     fh = logging.FileHandler(ROOT / "logs" / "apptuvi.log", encoding="utf-8")
     fh.setFormatter(fmt)
     sh = logging.StreamHandler(sys.stdout)

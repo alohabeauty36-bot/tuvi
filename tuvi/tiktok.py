@@ -19,6 +19,8 @@ SEL = {
     "caption": 'div[contenteditable="true"]',
     "post_btn": 'button[data-e2e="post_video_button"]',
     "switch": "[role='switch'], input[type='checkbox']",
+    "modal": ".TUXModal-overlay, [role='dialog'][aria-modal='true']",
+    "modal_scope": "[data-floating-ui-portal], [role='dialog']",
 }
 TEXTS = {
     "uploaded": ["Đã tải lên", "Uploaded"],
@@ -29,6 +31,10 @@ TEXTS = {
     "ai_confirm": ["Bật", "Turn on"],
     "draft": ["Lưu bản nháp", "Save draft"],
     "login_markers": ["Đăng nhập vào TikTok", "Log in to TikTok"],
+    # Nút để đóng các hộp thoại TikTok hay bật lên (kiểm tra nội dung tự động, thông báo tính năng mới...).
+    # Không có "Hủy" để tránh lỡ tay hủy video; nếu không khớp nút nào thì nhấn Esc.
+    "modal_buttons": ["Bật", "Turn on", "Đã hiểu", "Got it", "OK", "Tiếp tục", "Continue", "Để sau", "Not now",
+                      "Đóng", "Close"],
 }
 
 
@@ -144,6 +150,54 @@ def is_logged_in(page):
         return False
 
 
+def _dismiss_modals(page, rounds=4):
+    """Đóng các hộp thoại TikTok đang che trang. Trả về số hộp thoại đã đóng."""
+    closed = 0
+    for _ in range(rounds):
+        try:
+            ov = page.locator(SEL["modal"])
+            if not ov.count() or not ov.first.is_visible():
+                return closed
+        except Exception:
+            return closed
+        clicked = False
+        scope = page.locator(SEL["modal_scope"])
+        for t in TEXTS["modal_buttons"]:
+            try:
+                b = scope.get_by_role("button", name=t, exact=True)
+                if b.count() and b.first.is_visible():
+                    b.first.click(timeout=3000)
+                    log.info("Đã đóng hộp thoại của TikTok (bấm '%s')", t)
+                    clicked = True
+                    break
+            except Exception:
+                pass
+        if not clicked:
+            page.keyboard.press("Escape")
+            log.info("Đã đóng hộp thoại của TikTok (phím Esc)")
+        closed += 1
+        _sleep(0.8, 1.4)
+    return closed
+
+
+def _safe_click(page, locator, what, tries=4):
+    """Bấm vào phần tử; nếu bị hộp thoại che thì đóng hộp thoại rồi bấm lại."""
+    last = None
+    for _ in range(tries):
+        _dismiss_modals(page)
+        try:
+            locator.click(timeout=8000)
+            return
+        except Exception as e:
+            last = e
+            _sleep(1, 2)
+    raise RuntimeError(f"Không bấm được {what}: {short_err(last)}")
+
+
+def short_err(e):
+    return str(e).split("\nCall log")[0].strip()[:300]
+
+
 def _set_ai_label(page):
     for t in TEXTS["show_more"]:
         loc = page.get_by_text(t, exact=True).first
@@ -198,7 +252,7 @@ def upload(video_path, caption, hashtags, profile_dir, headless=False, mode="pos
         editor = page.locator(SEL["caption"]).first
         editor.wait_for(state="visible", timeout=120000)
         _sleep(2, 3)
-        editor.click()
+        _safe_click(page, editor, "ô nhập nội dung")
         page.keyboard.press("Control+A")
         page.keyboard.press("Backspace")
         page.keyboard.type(caption, delay=random.randint(25, 60))
@@ -209,11 +263,13 @@ def upload(video_path, caption, hashtags, profile_dir, headless=False, mode="pos
         _sleep()
 
         if ai_label:
+            _dismiss_modals(page)
             _set_ai_label(page)
 
         btn = page.locator(SEL["post_btn"]).first
         t0 = time.time()
         while time.time() - t0 < wait_upload_s:
+            _dismiss_modals(page, rounds=1)
             try:
                 if btn.is_visible() and btn.is_enabled() and btn.get_attribute("aria-disabled") != "true" \
                         and btn.get_attribute("data-disabled") != "true":
@@ -230,7 +286,7 @@ def upload(video_path, caption, hashtags, profile_dir, headless=False, mode="pos
             if not _click_button_text(page, TEXTS["draft"]):
                 raise RuntimeError("Không thấy nút Lưu bản nháp")
         else:
-            btn.click()
+            _safe_click(page, btn, "nút Đăng")
         log.info("Đã bấm %s, chờ xác nhận...", "Lưu nháp" if mode == "draft" else "Đăng")
 
         t0 = time.time()
@@ -246,9 +302,10 @@ def upload(video_path, caption, hashtags, profile_dir, headless=False, mode="pos
             Path(shots_dir).mkdir(parents=True, exist_ok=True)
             shot = Path(shots_dir) / f"tiktok_loi_{int(time.time())}.png"
             page.screenshot(path=str(shot), full_page=True)
-            log.error("Lỗi đăng TikTok: %s (ảnh chụp: %s)", e, shot)
+            log.error("Lỗi đăng TikTok: %s (ảnh chụp: %s)", short_err(e), shot)
         except Exception:
-            log.error("Lỗi đăng TikTok: %s", e)
-        return False, str(e)
+            log.error("Lỗi đăng TikTok: %s", short_err(e))
+        log.debug("Chi tiết lỗi: %s", e)
+        return False, short_err(e)
     finally:
         _close(pw, ctx)
