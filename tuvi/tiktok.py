@@ -131,6 +131,26 @@ def _num(v):
         return None
 
 
+def _count(text):
+    """Đổi chữ số TikTok hiện ("1234", "12.3K", "1,2M", "4,5 N", "1,2 Tr") thành số nguyên."""
+    t = str(text or "").strip().upper().replace(" ", "")
+    if not t:
+        return None
+    mult = 1
+    for suf, m in (("TR", 10**6), ("M", 10**6), ("B", 10**9), ("K", 1000), ("N", 1000)):
+        if t.endswith(suf):
+            t, mult = t[: -len(suf)], m
+            break
+    if mult == 1:
+        t = t.replace(".", "").replace(",", "")
+    else:
+        t = t.replace(",", ".")
+    try:
+        return int(round(float(t) * mult))
+    except ValueError:
+        return None
+
+
 def read_profile(ctx, page, name=""):
     """Đọc thông tin kênh TikTok đang đăng nhập trong Chrome này: @id, tên hiển thị, ảnh đại diện,
     follower, lượt thích, số video. Trả về dict, hoặc None nếu chưa đăng nhập."""
@@ -174,6 +194,16 @@ def read_profile(ctx, page, name=""):
                         likes=_num(st.get("heartCount") or st.get("heart")), videos=_num(st.get("videoCount")))
     except Exception as e:
         log.debug("[%s] trang cá nhân: %s", name, e)
+    # Lượt xem các video đang hiện trên trang cá nhân (TikTok không cho biết tổng lượt xem của kênh)
+    try:
+        page.wait_for_selector('[data-e2e="video-views"]', timeout=8000)
+        texts = page.eval_on_selector_all('[data-e2e="video-views"]', "els => els.map(e => e.textContent)")
+        views = [v for v in (_count(t) for t in texts) if v is not None]
+        if views:
+            info["views"] = sum(views)
+            info["views_videos"] = len(views)
+    except Exception as e:
+        log.debug("[%s] lượt xem: %s", name, e)
     # 4) Tải ảnh đại diện (dùng chung phiên, proxy của tài khoản)
     if info.get("avatar"):
         try:

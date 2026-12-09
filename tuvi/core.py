@@ -89,6 +89,8 @@ def load_cfg():
         sec = json.loads(_secrets_path().read_text(encoding="utf-8"))
         if sec.get("llm_api_key"):
             cfg.setdefault("llm", {})["api_key"] = sec["llm_api_key"]
+        if sec.get("telegram_bot_token"):
+            cfg.setdefault("telegram", {})["bot_token"] = sec["telegram_bot_token"]
     except Exception:
         pass
     return cfg
@@ -299,12 +301,17 @@ def save_cfg(cfg):
     cfg = copy.deepcopy(cfg)
     key = (cfg.get("llm", {}) or {}).pop("api_key", "") or ""
     cfg.setdefault("llm", {})["api_key"] = ""
+    tg_token = (cfg.get("telegram", {}) or {}).pop("bot_token", None)
+    if isinstance(cfg.get("telegram"), dict):
+        cfg["telegram"]["bot_token"] = ""
     _secrets_path().parent.mkdir(parents=True, exist_ok=True)
     try:
         sec = json.loads(_secrets_path().read_text(encoding="utf-8"))
     except Exception:
         sec = {}
     sec["llm_api_key"] = key
+    if tg_token is not None:
+        sec["telegram_bot_token"] = str(tg_token).strip()
     _secrets_path().write_text(json.dumps(sec), encoding="utf-8")
     txt = "# Cài đặt của bạn, do trang quản trị ghi. Giá trị mặc định nằm trong config.yaml.\n" + \
           yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False, default_flow_style=False)
@@ -375,6 +382,9 @@ def post_row(cfg, st, row, acc):
     else:
         if "Chưa đăng nhập" in (msg or ""):
             set_account_state(acc["name"], login="expired")
+        from . import report
+        report.notify(cfg, f"⚠️ <b>{report.esc(acc['name'])}</b>: đăng video lỗi\n{report.esc(row['title'])}\n"
+                           f"{report.esc((msg or 'Không rõ lý do')[:300])}")
         fresh = st.get(row["id"])
         st.mark(row["id"], "failed" if fresh["attempts"] >= 1 else "ready", msg)
     return ok
@@ -524,6 +534,8 @@ def save_profile_info(name, info):
     info.pop("avatar", None)  # link ảnh của TikTok hết hạn sau vài ngày, chỉ giữ ảnh đã tải về
     info["updated_at"] = dt.datetime.now().isoformat(timespec="seconds")
     set_account_state(name, tiktok=info, login="ok")
+    from . import report
+    report.record_snapshot(name, info)
     handle = "@" + info["unique_id"]
     items = load_accounts_raw()
     for a in items:

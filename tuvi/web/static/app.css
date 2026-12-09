@@ -334,3 +334,15 @@ img.avatar { object-fit: cover; background: var(--line); }
 .menu button span { font-size: 12px; color: var(--muted); }
 
 .tile .tag { font: 600 11px/1 var(--sans); font-style: normal; color: var(--gold-ink); background: var(--gold-soft); border-radius: 999px; padding: 4px 8px; display: inline-block; align-self: flex-start; width: auto; margin-bottom: 8px; white-space: nowrap; }
+
+/* Tăng trưởng kênh (trang Tổng quan) */
+.growth-wrap { overflow-x: auto; }
+.table.growth td { vertical-align: middle; padding: 10px 14px; }
+.table.growth .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table.growth th.num { text-align: right; }
+.table.growth .up { color: var(--jade); font-weight: 600; }
+.table.growth .down { color: var(--red); font-weight: 600; }
+.spark { display: block; overflow: visible; }
+.goal { display: flex; align-items: center; gap: 8px; min-width: 150px; }
+.goal .gbar { flex: 1; height: 8px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.goal .gbar i { display: block; height: 100%; border-radius: 999px; background: var(--gold); }

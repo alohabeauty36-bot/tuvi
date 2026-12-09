@@ -20,7 +20,7 @@ from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import accounts as accounts_mod, agent, core, llm, scriptgen, trends, updater
+from .. import accounts as accounts_mod, agent, core, llm, report, scriptgen, telegram, trends, updater
 from ..knowledge import ANIMAL, CHI, EMOJI, HOURS, day_info, lunar_month_name
 from ..scriptgen import lunar_day_word
 
@@ -150,6 +150,30 @@ def cleanup_loop():
         except Exception:
             log.exception("Lỗi khi dọn video đã đăng")
         time.sleep(15 * 60)
+
+
+class ReportWatcher:
+    """Mỗi phút xem đã tới giờ gửi báo cáo Telegram chưa (chạy cả khi chế độ tự động đang tắt)."""
+
+    def __init__(self):
+        self.last_error = None
+
+    def loop(self):
+        st = None
+        while True:
+            time.sleep(60)
+            try:
+                c = core.load_cfg()
+                if report.ready(c):
+                    st = st or core.get_store(c)
+                    report.maybe_send(c, st)
+                self.last_error = None
+            except Exception as e:
+                self.last_error = str(e)
+                log.exception("Lỗi khi gửi báo cáo Telegram")
+
+
+REPORTER = ReportWatcher()
 
 
 # ------------------------------------------------------------------ tự cập nhật
@@ -739,7 +763,10 @@ def api_settings():
     c = cfg()
     key = (c.get("llm", {}) or {}).get("api_key", "")
     c.setdefault("llm", {})["api_key"] = ("•" * 8 + key[-4:]) if key else ""
-    return {"settings": c, "voices": core.voice_presets((c.get("tts", {}) or {}).get("mode", "v3turbo")),
+    tg = report.settings(c)
+    tok = str(tg.get("bot_token") or "")
+    c["telegram"] = {**tg, "bot_token": ("•" * 8 + tok[-4:]) if tok else ""}
+    return {"settings": c, "report_last": core.load_state().get("report_last"), "voices": core.voice_presets((c.get("tts", {}) or {}).get("mode", "v3turbo")),
             "llm_models": llm.CLAUDE_MODELS, "agent": agent.settings(c), "agent_usage": agent.usage_summary(),
             "agent_script_models": agent.SCRIPT_MODELS, "agent_trend_models": agent.TREND_MODELS}
 
@@ -759,7 +786,7 @@ def api_llm_test(p: dict = Body(...)):
 @app.put("/api/settings")
 def api_settings_save(new: dict = Body(...)):
     c = cfg()
-    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "agent", "storage"):
+    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "agent", "storage", "telegram"):
         if isinstance(new.get(sec), dict):
             c.setdefault(sec, {}).update(new[sec])
     if isinstance(new.get("cta"), dict):
@@ -787,6 +814,20 @@ def api_settings_save(new: dict = Body(...)):
             raise HTTPException(400, "Số trong mục Agent AI không hợp lệ.")
         ag["enabled"] = bool(ag.get("enabled"))
         ag["web_search"] = bool(ag.get("web_search", True))
+    if isinstance(new.get("telegram"), dict):
+        tg = c["telegram"]
+        tok = str(tg.get("bot_token") or "").strip()
+        tg["bot_token"] = _saved_tg_token() if tok.startswith("•") else tok
+        tg["chat_id"] = str(tg.get("chat_id") or "").strip()
+        try:
+            dt.time.fromisoformat(str(tg.get("report_at") or "22:30"))
+            tg["follower_goal"] = max(0, int(tg.get("follower_goal") or 0))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Giờ gửi báo cáo hoặc mục tiêu follower không hợp lệ (giờ đúng dạng 22:30).")
+        for k in ("enabled", "refresh_stats", "notify_errors"):
+            tg[k] = bool(tg.get(k))
+        if tg["enabled"] and not (tg["bot_token"] and tg["chat_id"]):
+            raise HTTPException(400, "Muốn bật báo cáo Telegram, hãy dán mã bot và chat ID trước.")
     if "channel_name" in new:
         c["channel_name"] = str(new["channel_name"])
     k = (new.get("llm") or {}).get("api_key")
@@ -798,6 +839,75 @@ def api_settings_save(new: dict = Body(...)):
         raise HTTPException(400, "Giờ làm video không hợp lệ (đúng dạng 04:30).")
     core.save_cfg(c)
     return {"ok": True}
+
+
+def _saved_tg_token():
+    return str(report.settings(core.load_cfg()).get("bot_token") or "")
+
+
+def _tg_token(p):
+    k = str((p or {}).get("bot_token") or "").strip()
+    return _saved_tg_token() if (not k or k.startswith("•")) else k
+
+
+# ------------------------------------------------------------------ API: báo cáo Telegram, tăng trưởng kênh
+@app.post("/api/telegram/find-chat")
+def api_tg_find_chat(p: dict = Body(default={})):
+    """Tìm chat ID từ các tin người dùng vừa nhắn cho bot."""
+    try:
+        tok = _tg_token(p)
+        return {"ok": True, "bot": telegram.bot_name(tok), "chats": telegram.find_chats(tok)}
+    except telegram.TelegramError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@app.post("/api/telegram/test")
+def api_tg_test(p: dict = Body(default={})):
+    """Gửi thử một tin với mã bot và chat ID đang nhập (chưa cần lưu)."""
+    chat = str(p.get("chat_id") or report.settings(cfg()).get("chat_id") or "").strip()
+    try:
+        tok = _tg_token(p)
+        telegram.send(tok, chat, "✅ <b>AppTuVi</b> đã kết nối được với Telegram. Báo cáo công việc sẽ gửi về đây mỗi ngày.")
+        return {"ok": True, "bot": telegram.bot_name(tok)}
+    except telegram.TelegramError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@app.post("/api/telegram/report")
+def api_tg_report(p: dict = Body(default={})):
+    """Gửi báo cáo ngay (dùng cài đặt đã lưu)."""
+    c = cfg()
+    s = report.settings(c)
+    if not (s["bot_token"] and s["chat_id"]):
+        raise HTTPException(400, "Chưa cài bot Telegram. Dán mã bot và chat ID rồi bấm Lưu cài đặt trước.")
+
+    def work(job):
+        refresh = bool(p.get("refresh", s["refresh_stats"]))
+        if refresh:
+            job.lines.append("Đang lấy số liệu mới của từng kênh TikTok...")
+        d = report.send_report(c, core.get_store(c), refresh=refresh)
+        return {"channels": len(d["channels"]), "problems": len(d["problems"])}
+    return start_job("report", "Gửi báo cáo qua Telegram", work).to_dict()
+
+
+@app.get("/api/report/preview")
+def api_report_preview():
+    """Xem trước nội dung báo cáo (không gửi, không mở Chrome)."""
+    c = cfg()
+    text, _ = report.build(c, core.get_store(c))
+    return {"text": text}
+
+
+@app.get("/api/channels/growth")
+def api_channels_growth(days: int = 30):
+    c = cfg()
+    goal = int(report.settings(c).get("follower_goal") or 0)
+    hist = report.history(c, days=max(2, min(180, days)))
+    out = []
+    for a in core.get_accounts(c):
+        g = report.growth(hist.get(a["name"], []), goal)
+        out.append({"account": a["name"], "enabled": a["enabled"], **(g or {"series": []})})
+    return {"goal": goal, "channels": out}
 
 
 @app.post("/api/upload-voice")
@@ -1022,6 +1132,7 @@ def main():
     UPD.started_fp = updater.code_fingerprint()
     threading.Thread(target=UPD.loop, daemon=True, name="updater").start()
     threading.Thread(target=cleanup_loop, daemon=True, name="cleanup").start()
+    threading.Thread(target=REPORTER.loop, daemon=True, name="telegram-report").start()
     for noisy in ("uvicorn.access",):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     if a.auto or core.load_state().get("autorun"):

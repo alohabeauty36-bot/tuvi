@@ -289,6 +289,11 @@ async function pageDash(v) {
         <div class="right"><a class="btn sm" href="#/accounts">${ic("clock")}Sửa giờ đăng</a></div></div>
       <div id="ribbon"></div>
     </section>
+    <section class="panel" style="margin-bottom:20px">
+      <div class="panel-h"><h2>Tăng trưởng kênh TikTok</h2><span class="sub" id="growSub"></span>
+        <div class="right"><a class="btn sm ghost" href="#/settings?sec=telegram">${ic("send")}Báo cáo Telegram</a></div></div>
+      <div id="growth"><p class="muted small" style="padding:16px 20px;margin:0">Đang tải...</p></div>
+    </section>
     <div class="grid2">
       <section class="panel"><div class="panel-h"><h2>Cần bạn xử lý</h2></div><ul class="todo" id="todo"></ul></section>
       <section class="panel"><div class="panel-h"><h2>Hoạt động gần đây</h2><div class="right"><a class="btn sm ghost" href="#/logs">Xem nhật ký</a></div></div><ul class="feed" id="feed"></ul></section>
@@ -296,6 +301,7 @@ async function pageDash(v) {
   drawRibbon(sch);
   drawTodo(st);
   drawFeed(lg.lines);
+  api("/api/channels/growth?days=30").then(drawGrowth).catch(() => { const g = $("#growth"); if (g) g.innerHTML = ""; });
   S.pageTimer = setInterval(async () => {
     try {
       const [s2, l2] = await Promise.all([api("/api/schedule/today"), api("/api/logs?lines=80")]);
@@ -303,6 +309,41 @@ async function pageDash(v) {
     } catch (_) { /* bỏ qua */ }
   }, 20000);
   route.onJob = () => setTimeout(route.reload, 400);
+}
+
+const fmtN = (n) => n == null ? "?" : Number(n).toLocaleString("vi-VN");
+const fmtD = (n) => n == null ? `<span class="muted">–</span>` : `<span class="${n > 0 ? "up" : n < 0 ? "down" : "muted"}">${n > 0 ? "+" : ""}${fmtN(n)}</span>`;
+
+function spark(series) {
+  const pts = (series || []).filter((p) => p.followers != null);
+  if (pts.length < 2) return `<span class="muted small">Cần số liệu từ 2 ngày</span>`;
+  const W = 140, H = 34, P = 4;
+  const ys = pts.map((p) => p.followers), lo = Math.min(...ys), hi = Math.max(...ys), span = hi - lo || 1;
+  const x = (i) => P + i * (W - 2 * P) / (pts.length - 1), y = (v) => H - P - (v - lo) * (H - 2 * P) / span;
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.followers).toFixed(1)}`).join("");
+  const dots = pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.followers).toFixed(1)}" r="6" fill="transparent"><title>${h(p.day.slice(8, 10) + "/" + p.day.slice(5, 7))}: ${fmtN(p.followers)} follower</title></circle>`).join("");
+  const last = pts.length - 1;
+  return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Follower ${pts.length} ngày qua"><path d="${d}" fill="none" stroke="var(--red)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x(last).toFixed(1)}" cy="${y(pts[last].followers).toFixed(1)}" r="3" fill="var(--red)"/>${dots}</svg>`;
+}
+
+function drawGrowth(g) {
+  const el = $("#growth");
+  if (!el) return;
+  const rows = (g.channels || []).filter((c) => c.enabled);
+  const sub = $("#growSub");
+  if (sub) sub.textContent = g.goal ? `Mục tiêu ${fmtN(g.goal)} follower mỗi kênh` : "";
+  if (!rows.length) { el.innerHTML = `<p class="muted small" style="padding:16px 20px;margin:0">Chưa có tài khoản nào đang bật.</p>`; return; }
+  const acc = Object.fromEntries((S.status?.accounts || []).map((a) => [a.name, a]));
+  el.innerHTML = `<div class="growth-wrap"><table class="table growth"><thead><tr><th>Kênh</th><th class="num">Follower</th><th class="num">Hôm nay</th><th class="num">7 ngày</th><th>30 ngày qua</th><th class="num">Lượt xem</th><th>Mục tiêu</th></tr></thead><tbody>${rows.map((c) => {
+    const a = acc[c.account] || {};
+    const old = c.day && c.day !== todayISO() ? ` <span class="muted small" title="Số liệu chưa cập nhật hôm nay">(${h(c.day.slice(8, 10) + "/" + c.day.slice(5, 7))})</span>` : "";
+    const goal = c.followers == null ? `<span class="muted small">Chưa có số liệu. Bấm “Lấy thông tin kênh” ở trang Tài khoản.</span>`
+      : !g.goal ? "" : c.followers >= g.goal ? `<b style="color:var(--jade)">Đã đạt</b>`
+      : `<div class="goal"><div class="gbar"><i style="width:${c.goal_pct || 0}%"></i></div><span class="small">${c.goal_pct || 0}%${c.eta_days ? ` · còn ~${c.eta_days} ngày` : ""}</span></div>`;
+    return `<tr><td><div class="acc">${avatar(c.account, a.avatar_url)}<div><b>${h(c.account)}</b><span>${h(c.handle ? "@" + c.handle : a.channel_name || "")}</span></div></div></td>
+      <td class="num"><b>${fmtN(c.followers)}</b>${old}</td><td class="num">${fmtD(c.followers_1d)}</td><td class="num">${fmtD(c.followers_7d)}</td>
+      <td>${spark(c.series)}</td><td class="num">${c.views != null ? `<span title="Tổng lượt xem ${c.views_videos} video mới nhất trên trang kênh">${fmtK(c.views)}</span> ${c.views_1d != null ? fmtD(c.views_1d) : ""}` : `<span class="muted">–</span>`}</td><td>${goal}</td></tr>`;
+  }).join("")}</tbody></table></div>`;
 }
 
 function drawRibbon(sch) {
@@ -362,7 +403,7 @@ function drawTodo(st) {
   for (const a of st.accounts.filter((x) => x.enabled && x.proxy_check && x.proxy_check.proxy && !x.proxy_check.ok)) it("red", "globe", `Proxy của ${a.name} không kết nối được`, a.proxy_check.error || "", `<button class="btn sm" data-proxy="${h(a.name)}">Kiểm tra lại</button>`);
   if (st.counts.failed) it("red", "alert", `${st.counts.failed} video đăng không thành công`, "Xem lý do lỗi rồi đăng lại hoặc xóa.", `<a class="btn sm" href="#/videos?status=failed">Xem video lỗi</a>`);
   if (!st.scheduler.running) it("amber", "power", "Chế độ tự động đang tắt", "Phần mềm sẽ không tự làm video và tự đăng theo giờ vàng.", `<button class="btn sm primary" data-auto>Bật tự động</button>`);
-  if (!st.tiktok_enabled) it("amber", "send", "Đăng TikTok đang tắt", "Video vẫn được làm nhưng không tự đăng.", `<a class="btn sm" href="#/settings#tiktok">Mở cài đặt</a>`);
+  if (!st.tiktok_enabled) it("amber", "send", "Đăng TikTok đang tắt", "Video vẫn được làm nhưng không tự đăng.", `<a class="btn sm" href="#/settings?sec=tiktok">Mở cài đặt</a>`);
   if (!items.length) it("jade", "check", "Mọi thứ đang ổn", `Lần làm video tiếp theo: ${fmtWhen(st.scheduler.next_produce)}.`);
   el.innerHTML = items.join("");
   $$("[data-login]", el).forEach((b) => b.onclick = () => loginFlow(b.dataset.login));
@@ -768,16 +809,16 @@ async function pageTrends(v) {
 
 // ================================================================== CÀI ĐẶT
 async function pageSettings(v) {
-  const { settings: s, voices, llm_models: llmModels, agent: ag, agent_usage: agU, agent_script_models: agSM, agent_trend_models: agTM } = await api("/api/settings");
+  const { settings: s, report_last: repLast, voices, llm_models: llmModels, agent: ag, agent_usage: agU, agent_script_models: agSM, agent_trend_models: agTM } = await api("/api/settings");
   const o = JSON.parse(JSON.stringify(s));
-  ["video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "storage"].forEach((k) => o[k] = o[k] || {});
+  ["video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "storage", "telegram"].forEach((k) => o[k] = o[k] || {});
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="tr"></span><span>${label}</span></label>`;
   const row = (title, help, ctl) => `<div class="srow"><div class="lab"><b>${title}</b><span>${help}</span></div><div>${ctl}</div></div>`;
   const vopts = voices.map((x) => `<option value="${h(x.id)}" ${x.id === o.tts.voice ? "selected" : ""}>${h(x.id)} – ${h(x.desc)}</option>`).join("");
   const [sys, upd] = await Promise.all([api("/api/system"), api("/api/update")]);
   const ver = upd.version || {};
   const verText = ver.short ? `${ver.short}${ver.date ? ", " + fmtWhen(ver.date) : ""}${ver.subject ? ": " + ver.subject : ""}` : "Không rõ";
-  const secs = [["voice", "Giọng đọc"], ["video", "Video"], ["cta", "Kêu gọi cuối video"], ["schedule", "Lịch chạy"], ["tiktok", "Đăng TikTok"], ["agent", "Agent AI Claude"], ["ai", "AI viết lại câu chữ"], ["trend", "Nguồn xu hướng"], ["system", "Hệ thống"]];
+  const secs = [["voice", "Giọng đọc"], ["video", "Video"], ["cta", "Kêu gọi cuối video"], ["schedule", "Lịch chạy"], ["tiktok", "Đăng TikTok"], ["agent", "Agent AI Claude"], ["telegram", "Báo cáo Telegram"], ["ai", "AI viết lại câu chữ"], ["trend", "Nguồn xu hướng"], ["system", "Hệ thống"]];
   v.innerHTML = `<div class="settings"><nav class="toc">${secs.map(([k, l]) => `<a href="#/settings" data-to="${k}">${l}</a>`).join("")}</nav><div>
     <section class="panel sec" id="s-voice"><div class="panel-h"><h2>Giọng đọc</h2></div>
       ${row("Bộ đọc", "VieNeu-TTS chạy ngay trên máy, không cần Internet sau lần tải đầu.", `<select class="input" id="tEngine"><option value="vieneu">VieNeu-TTS</option><option value="silent">Không giọng (chỉ để thử)</option></select>`)}
@@ -815,6 +856,17 @@ async function pageSettings(v) {
       ${row("Dùng lại kết quả trend", "Trong khoảng thời gian này phần mềm dùng lại trend đã tìm, không gọi Claude lại.", `<div class="row"><input type="number" class="input" id="aCache" min="1" max="72" value="${ag.trend_cache_hours ?? 12}" style="max-width:90px"><span class="muted">giờ</span></div>`)}
       ${row("Ngân sách mỗi tháng", "Tiêu tới mức này thì phần mềm tự ngừng gọi Claude và dùng kịch bản gốc, video vẫn làm bình thường. Đặt 0 nếu không muốn giới hạn.", `<div class="row"><input type="number" class="input" id="aBudget" min="0" step="0.5" value="${ag.monthly_budget_usd ?? 5}" style="max-width:110px"><span class="muted">USD</span></div>`)}
       ${row("Chi phí tháng này", "Tính từ số token thật Claude báo về.", `<div><b>${(agU.vnd || 0).toLocaleString("vi-VN")} đ</b> <span class="muted">(${String(agU.usd || 0).replace(".", ",")} USD)</span><div class="small muted">${agU.scripts || 0} kịch bản · ${agU.trends || 0} lần tìm trend · ${agU.searches || 0} lượt tìm web</div><div class="row" style="margin-top:8px"><button class="btn sm" id="aTest">${ic("refresh")}Thử API key Claude</button></div><div class="help" id="aTestR"></div></div>`)}
+    </section>
+    <section class="panel sec" id="s-telegram"><div class="panel-h"><h2>Báo cáo Telegram</h2><span class="sub">Báo cáo công việc mỗi ngày + tăng trưởng từng kênh</span></div>
+      ${row("Cách cài (làm 1 lần)", "Mất khoảng 2 phút, không tốn tiền.", `<ol class="small" style="margin:0;padding-left:18px;line-height:1.7"><li>Mở Telegram, tìm <b>@BotFather</b>, gõ <b>/newbot</b>, đặt tên cho bot, rồi chép mã bot nó gửi lại.</li><li>Dán mã vào ô “Mã bot” bên dưới.</li><li>Mở bot vừa tạo, bấm <b>Start</b> (hoặc nhắn một tin bất kỳ).</li><li>Bấm “Tìm chat ID”, rồi “Gửi thử”, bật “Gửi báo cáo hằng ngày” và bấm Lưu cài đặt.</li></ol>`)}
+      ${row("Mã bot (token)", "Chỉ lưu trên máy này, trong thư mục data, không bị đẩy lên GitHub.", `<input class="input" id="gTok" type="password" autocomplete="off" value="${h(o.telegram.bot_token || "")}" placeholder="Ví dụ 123456789:AAH...">`)}
+      ${row("Chat ID", "Nơi nhận báo cáo: chính bạn, hoặc một nhóm có thêm bot vào.", `<div class="row"><input class="input" id="gChat" value="${h(o.telegram.chat_id || "")}" style="max-width:220px"><button class="btn sm" id="gFind">${ic("refresh")}Tìm chat ID</button><button class="btn sm" id="gTest">${ic("send")}Gửi thử</button></div><div class="help" id="gR"></div>`)}
+      ${row("Gửi báo cáo hằng ngày", "Nội dung: số video đã làm và đã đăng của từng tài khoản, chi phí AI, lỗi cần xử lý, follower, lượt thích, lượt xem của từng kênh và tiến độ tới mục tiêu.", sw("gOn", o.telegram.enabled, "Bật"))}
+      ${row("Giờ gửi", "Nên đặt sau giờ đăng cuối cùng trong ngày. Phần mềm phải đang mở thì mới gửi được.", `<input type="time" class="input" id="gAt" value="${h(o.telegram.report_at || "22:30")}" style="max-width:160px">`)}
+      ${row("Cập nhật số liệu kênh trước khi gửi", "Phần mềm mở Chrome ẩn của từng tài khoản để đọc số follower mới (mỗi kênh khoảng 20 giây). Tắt thì dùng số liệu lần gần nhất.", sw("gRef", o.telegram.refresh_stats !== false, "Bật"))}
+      ${row("Báo lỗi ngay", "Đăng video lỗi hoặc hết phiên đăng nhập thì nhắn ngay, không chờ tới giờ báo cáo.", sw("gErr", o.telegram.notify_errors !== false, "Bật"))}
+      ${row("Mục tiêu follower mỗi kênh", "Báo cáo cho biết mỗi kênh đã đạt bao nhiêu phần trăm và còn khoảng bao nhiêu ngày nữa. Đặt 0 để ẩn.", `<input type="number" class="input" id="gGoal" min="0" step="100" value="${o.telegram.follower_goal ?? 1000}" style="max-width:130px">`)}
+      ${row("Gửi ngay", repLast ? `Lần gửi gần nhất: ${h(fmtWhen(repLast))}.` : "Chưa gửi lần nào. Lưu cài đặt trước rồi bấm gửi.", `<div class="row"><button class="btn sm" id="gPrev">Xem trước</button><button class="btn sm primary" id="gNow">${ic("send")}Gửi báo cáo ngay</button></div><pre class="help" id="gPre" hidden style="white-space:pre-wrap;font:inherit;font-size:12.5px"></pre>`)}
     </section>
     <section class="panel sec" id="s-ai"><div class="panel-h"><h2>AI viết lại câu chữ</h2><span class="sub">Không bắt buộc</span></div>
       ${row("Nhà cung cấp", "AI viết lại lời thoại cho đa dạng, đỡ bị coi là nội dung lặp. Ngày tháng và can chi vẫn do phần mềm tính.", `<select class="input" id="lProv"><option value="none">Không dùng</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option></select>`)}
@@ -888,6 +940,36 @@ async function pageSettings(v) {
     } catch (e) { out.innerHTML = `<span style="color:var(--red)">${h(e.message)}</span>`; }
     $("#aTest").disabled = false;
   };
+  const gOut = (ok, msg) => { $("#gR").innerHTML = ok ? `<span style="color:var(--jade);font-weight:600">${msg}</span>` : `<span style="color:var(--red);font-weight:600">Chưa được.</span> ${h(msg)}`; };
+  $("#gFind").onclick = async () => {
+    $("#gFind").disabled = true; $("#gR").textContent = "Đang hỏi Telegram...";
+    try {
+      const r = await api("/api/telegram/find-chat", { method: "POST", body: { bot_token: $("#gTok").value } });
+      if (!r.ok) gOut(false, r.error);
+      else if (!r.chats.length) gOut(false, `Bot ${r.bot} chưa nhận được tin nào. Mở Telegram, tìm ${r.bot}, bấm Start hoặc nhắn một tin, rồi bấm lại.`);
+      else {
+        $("#gChat").value = r.chats[0].id; dirty();
+        $("#gR").innerHTML = `<span style="color:var(--jade);font-weight:600">Đã điền chat ID của ${h(r.chats[0].name || r.chats[0].id)}.</span>` + (r.chats.length > 1 ? ` Chọn nơi khác: ${r.chats.map((c) => `<a href="#/settings" data-cid="${h(c.id)}">${h(c.name || c.id)}</a>`).join(", ")}` : "");
+        $$("#gR a[data-cid]").forEach((a) => a.onclick = (e) => { e.preventDefault(); $("#gChat").value = a.dataset.cid; dirty(); });
+      }
+    } catch (e) { gOut(false, e.message); }
+    $("#gFind").disabled = false;
+  };
+  $("#gTest").onclick = async () => {
+    $("#gTest").disabled = true; $("#gR").textContent = "Đang gửi...";
+    try { const r = await api("/api/telegram/test", { method: "POST", body: { bot_token: $("#gTok").value, chat_id: $("#gChat").value } }); r.ok ? gOut(true, `Đã gửi. Mở Telegram xem tin từ ${h(r.bot)}.`) : gOut(false, r.error); }
+    catch (e) { gOut(false, e.message); }
+    $("#gTest").disabled = false;
+  };
+  $("#gPrev").onclick = async () => {
+    const pre = $("#gPre"); pre.hidden = false; pre.textContent = "Đang dựng báo cáo...";
+    try { const r = await api("/api/report/preview"); pre.textContent = r.text.replace(/<[^>]+>/g, ""); } catch (e) { pre.textContent = e.message; }
+  };
+  $("#gNow").onclick = async () => {
+    if ($("#saveBar").dataset.dirty) return toast("Hãy bấm Lưu cài đặt trước.", "err");
+    try { const j = await api("/api/telegram/report", { method: "POST", body: {} }); watchJob(j, () => {}); toast("Đang gửi báo cáo..."); }
+    catch (e) { toast(e.message, "err"); }
+  };
   segSet("tMode", o.tts.mode || "v3turbo");
   segSet("vStyle", o.video.style || "thay");
   const dirty = (e) => { if (e && e.target && e.target.id === "xAuto") return; $("#saveBar").hidden = false; $("#saveBar").dataset.dirty = "1"; };
@@ -897,7 +979,8 @@ async function pageSettings(v) {
   $$("input,select,textarea", v).forEach((el) => { if (el.id === "xAuto" || el.id === "xUpd") return; el.addEventListener("input", dirty); el.addEventListener("change", dirty); });
   $$(".range", v).forEach((r) => { const i = $("input", r), out = $("output", r); const upd = () => out.textContent = Math.round(i.value * 100) + "%"; i.addEventListener("input", upd); upd(); });
   $$(".toc a", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); $("#s-" + a.dataset.to).scrollIntoView({ behavior: "smooth" }); });
-  if (location.hash.includes("#tiktok")) setTimeout(() => $("#s-tiktok").scrollIntoView(), 50);
+  const sec = qparam("sec");
+  if (sec && $("#s-" + sec)) setTimeout(() => $("#s-" + sec).scrollIntoView(), 50);
   const segVal = (id) => $(`#${id} button.on`)?.dataset.v;
   $("#xAuto").onchange = async (e) => {
     e.stopPropagation();
@@ -945,6 +1028,7 @@ async function pageSettings(v) {
       llm: { provider: $("#lProv").value, model: llmModel, api_key: $("#lKey").value },
       trends: { enabled: $("#rOn").checked, queries: list($("#rQ").value) },
       agent: { enabled: $("#aOn").checked, script_model: agScript, trend_model: agTrend, web_search: $("#aWeb").checked, max_searches: +$("#aMax").value, trend_cache_hours: +$("#aCache").value, monthly_budget_usd: +$("#aBudget").value },
+      telegram: { enabled: $("#gOn").checked, bot_token: $("#gTok").value.trim(), chat_id: $("#gChat").value.trim(), report_at: $("#gAt").value, refresh_stats: $("#gRef").checked, notify_errors: $("#gErr").checked, follower_goal: +$("#gGoal").value },
       cta: { enabled: $("#cOn").checked, button: $("#cBtn").value.trim(), lines: $("#cLines").value.split("\n").map((x) => x.trim()).filter(Boolean) },
     };
     try { await api("/api/settings", { method: "PUT", body }); toast("Đã lưu cài đặt"); $("#saveBar").hidden = true; delete $("#saveBar").dataset.dirty; refreshStatus(); }

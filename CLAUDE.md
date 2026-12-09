@@ -74,6 +74,9 @@ tuvi/composer.py       make_video(): kịch bản → TTS từng đoạn → âm
 tuvi/thay.py           Kiểu "Thầy tử vi": vẽ nhân vật, miệng theo RMS giọng, chớp mắt, gật/lắc đầu theo tone,
                        phụ đề karaoke, chữ to mở đầu, thẻ CTA (nút + THEO DÕI → ✓ ĐÃ THEO DÕI)
 tuvi/render.py         Kiểu "Vũ trụ" + tiện ích chung: font(), emoji_img(), pill(), ffmpeg_exe()
+tuvi/telegram.py       Gửi tin Bot API bằng requests: send() (HTML, tự chia tin dài), bot_name(), find_chats() (getUpdates → chat ID)
+tuvi/report.py         Báo cáo hằng ngày + tăng trưởng kênh: bảng channel_stats (mỗi ngày/tài khoản 1 dòng, ghi từ
+                       core.save_profile_info), growth(), refresh_all(), build(), send_report(), maybe_send(), notify()
 tuvi/store.py          SQLite data/apptuvi.db: bảng videos (status ready|posting|posted|failed|expired, account), slots, runs
 tuvi/accounts.py       Đọc accounts.yaml, trộn mặc định, parse_proxy() (ip:port:user:pass, http://u:p@ip:port, socks5)
 tuvi/core.py           Trung tâm: cấu hình, khóa, produce(), tick(), post_row(), đăng nhập, mở Chrome, lấy thông tin kênh
@@ -104,7 +107,7 @@ Scheduler (server.py) → core.tick() mỗi ~30 giây khi bật "Tự động"
 |---|---|
 | `accounts.yaml` | Danh sách tài khoản, **có mật khẩu proxy** |
 | `data/settings.yaml` | Cài đặt người dùng, đè lên config.yaml (`_deep_merge`, list thì thay cả list) |
-| `data/secrets.json` | API key AI (`llm_api_key`) |
+| `data/secrets.json` | API key AI (`llm_api_key`), mã bot Telegram (`telegram_bot_token`) |
 | `data/state.json` | Trạng thái: autorun, login/proxy_check/tiktok của từng tài khoản |
 | `data/apptuvi.db` | Hàng đợi video |
 | `data/avatars/`, `data/voices/` | Ảnh đại diện kênh, file giọng nhân bản |
@@ -114,7 +117,7 @@ Scheduler (server.py) → core.tick() mỗi ~30 giây khi bật "Tự động"
 Phần mềm **không lưu mật khẩu TikTok**: người dùng tự đăng nhập trong cửa sổ Chrome, phần mềm chỉ giữ profile.
 
 ### Cấu hình (config.yaml → data/settings.yaml)
-`channel_name`, `video{style, fps, music_gain, sfx, sfx_gain, workers, keep_work}`, `cta{enabled, button, lines[]}` (dùng `{lich}` = "mỗi ngày"/"mỗi tháng"), `tts{engine, mode, voice, ref_audio}`, `llm{provider, model, api_key_env, api_key, effort}`, `agent{enabled, script_model, trend_model, web_search, max_searches, trend_cache_hours, monthly_budget_usd}`, `trends{enabled, queries}`, `plan{...}`, `schedule{produce_at, golden_hours, window_minutes}`, `tiktok{enabled, headless, mode, ai_label}`, `storage{delete_posted, delete_after_hours}`.
+`channel_name`, `video{style, fps, music_gain, sfx, sfx_gain, workers, keep_work}`, `cta{enabled, button, lines[]}` (dùng `{lich}` = "mỗi ngày"/"mỗi tháng"), `tts{engine, mode, voice, ref_audio}`, `llm{provider, model, api_key_env, api_key, effort}`, `agent{enabled, script_model, trend_model, web_search, max_searches, trend_cache_hours, monthly_budget_usd}`, `trends{enabled, queries}`, `plan{...}`, `schedule{produce_at, golden_hours, window_minutes}`, `tiktok{enabled, headless, mode, ai_label}`, `storage{delete_posted, delete_after_hours}`, `telegram{enabled, bot_token (cất trong secrets.json), chat_id, report_at, refresh_stats, notify_errors, follower_goal}`.
 Tài khoản (`ACCOUNT_KEYS` trong core.py): `name, enabled, channel_name, proxy, golden_hours, content[ngay_homnay|ngay_mai|tuoi], tuoi_count, voice, style, mode(post|draft), cta[]`.
 YAML đọc `06:45` không có ngoặc thành số (405) → accounts.py tự đổi lại thành "06:45".
 
@@ -124,6 +127,7 @@ YAML đọc `06:45` không có ngoặc thành số (405) → accounts.py tự đ
 `/api/videos` (+ `/{id}/file|thumb|post`, PATCH, DELETE), `/api/make`, `/api/produce`, `/api/trends` (+ `/scan`),
 `/api/trends/ai` (Claude tìm trend, luôn tìm mới), `/api/agent/usage`, `/api/agent/test`,
 `/api/settings` (GET trả kèm `llm_models`, `agent`, `agent_usage`, `agent_script_models`, `agent_trend_models`; PUT), `/api/llm/test`, `/api/upload-voice`, `/api/jobs` (+ `/{id}/cancel`), `/api/logs`,
+`/api/telegram/{find-chat|test|report}`, `/api/report/preview`, `/api/channels/growth?days=30`,
 `/api/update` (+ `/check`, `/apply`, `/settings`), `/api/system` (+ `/autostart`, `/restart`, `/shutdown`), `/api/meta`.
 Việc chạy lâu dùng `start_job(kind, title, fn)`; giao diện theo dõi qua `/api/jobs` và `watchJob(job, cb)` trong app.js.
 Route bắt mọi `/api/*` không tồn tại trả 404 kèm lời nhắn "khởi động lại phần mềm". Route này phải nằm **sau** mọi API khác.
@@ -165,6 +169,14 @@ Route bắt mọi `/api/*` không tồn tại trả 404 kèm lời nhắn "khở
 - **Dọn ổ đĩa** (người dùng yêu cầu 12/2026: "các video đã đăng xóa trong vòng 24h"): `core.cleanup_posted()` xóa file .mp4 (và ảnh thu nhỏ `data/thumbs/<id>.jpg`, thư mục trống) của video có status `posted` khi `posted_at` đã quá `storage.delete_after_hours` (mặc định 24, 0 = xóa ngay). Chỉ xóa file nằm trong `output_dir`. Không xóa video ready/failed/expired/saved. Dòng trong DB giữ lại để xem lịch sử. Chạy bởi luồng `cleanup_loop` trong server.py mỗi 15 phút (cả khi tắt "Tự động"). Ô cài đặt nằm trong mục "Đăng TikTok".
 - Câu CTA chèn sau AI, mỗi video chọn ngẫu nhiên một câu (seed theo `script["key"]`).
 - Cập nhật: UpdateWatcher so `code_fingerprint()` (đường dẫn + mtime + dung lượng các file .py/.html/.js/.css + requirements/config/bat) mỗi 30 giây. Đổi thì khởi động lại khi rảnh. Tự cập nhật từ GitHub mỗi `check_hours` (mặc định 6) nếu bật.
+
+- **Báo cáo Telegram** (người dùng yêu cầu 12/2026: "bot telegram báo cáo công việc mỗi ngày, theo dõi phát triển từng kênh tiktok"):
+  - `ReportWatcher` (server.py) chạy mỗi phút, **cả khi chế độ tự động tắt**. Tới `report_at` thì `report.maybe_send()`: mỗi ngày 1 lần, lỗi thì thử lại sau 30 phút, tối đa 3 lần (nhớ ở `state.json` → `report_try`).
+  - Trước khi gửi, `refresh_all()` mở Chrome ẩn từng tài khoản (giữ `BROWSER_LOCK`, bỏ qua tài khoản đang bận) để lấy số follower mới.
+  - Lượt xem: TikTok không cho tổng lượt xem kênh → cộng `[data-e2e="video-views"]` của các video đang hiện trên trang cá nhân (`views`, `views_videos`). **Chưa thử trên TikTok thật.**
+  - Chi phí AI "từ báo cáo trước" = `agent.usage_summary().usd` trừ số đã lưu lần gửi trước (`state.json` → `report_ai`). llm.py cũ vẫn chưa tính tiền.
+  - `post_row()` đăng lỗi → `report.notify()` nhắn ngay (luồng nền). Lỗi kết nối không được để lộ token trong log (telegram._call thay bằng ***).
+  - Sandbox không vào được api.telegram.org: đã thử bằng máy chủ giả lập (đổi `telegram.API`).
 
 ## 6. Việc có thể làm tiếp (người dùng chưa yêu cầu chốt)
 

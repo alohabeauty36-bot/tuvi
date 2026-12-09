@@ -68,3 +68,12 @@ tiktok:                             # cài đặt chung; từng tài khoản (gi
   headless: false                   # false = thấy cửa sổ Chrome khi đăng (khuyên dùng)
   mode: post                        # mặc định nếu tài khoản không ghi mode
   ai_label: true                    # bật nhãn "Nội dung do AI tạo"
+
+telegram:                           # Báo cáo công việc hằng ngày qua bot Telegram (cài trong trang Cài đặt)
+  enabled: false
+  bot_token: ""                     # mã bot do @BotFather đưa: dán trong trang Cài đặt (cất trong data/secrets.json)
+  chat_id: ""                       # nhắn 1 tin cho bot rồi bấm "Tìm chat ID" trong Cài đặt
+  report_at: "22:30"                # giờ gửi báo cáo mỗi ngày (sau giờ đăng cuối cùng)
+  refresh_stats: true               # mở Chrome ẩn lấy số follower mới của từng kênh trước khi gửi
+  notify_errors: true               # đăng video lỗi thì nhắn ngay
+  follower_goal: 1000               # mục tiêu follower mỗi kênh (để báo tiến độ)
