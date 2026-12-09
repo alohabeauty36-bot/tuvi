@@ -1,0 +1,170 @@
+# CLAUDE.md – Hướng dẫn cho Claude (hoặc lập trình viên) làm tiếp AppTuVi
+
+File này tóm tắt đủ để một phiên Claude mới (tài khoản khác, máy khác) hiểu dự án và sửa tiếp mà không cần đọc lại lịch sử trò chuyện. Claude Code tự đọc file này khi mở thư mục dự án.
+
+Repo: https://github.com/alohabeauty36-bot/tuvi (công khai, nhánh `main`).
+
+---
+
+## 1. Dự án là gì
+
+Phần mềm Python chạy trên **Windows** của người dùng. Nó tự làm video tử vi dọc 9:16 rồi tự đăng lên **3–5 tài khoản TikTok** vào giờ vàng:
+
+1. Tìm chủ đề tử vi đang hot (Google News RSS, gợi ý tìm kiếm, Google Trends RSS).
+2. Viết kịch bản từ lịch âm do phần mềm tự tính (can chi, ngày tốt xấu, giờ hoàng đạo), nên không bịa dữ kiện. Có thể bật AI (mặc định Claude Sonnet 5.5) để viết lại câu chữ.
+3. Đọc lời bằng **VieNeu-TTS** (chạy CPU, ONNX, 48 kHz).
+4. Dựng video: kiểu **"Thầy tử vi"** (ông thầy hoạt hình nhép miệng theo giọng, phụ đề karaoke) hoặc kiểu **"Vũ trụ"** (đồ họa vòng 12 con giáp).
+5. Đăng TikTok qua **TikTok Studio trên web**, dùng Playwright điều khiển Chrome thật. Mỗi tài khoản có Chrome profile riêng và có thể có proxy riêng.
+6. Mọi thao tác và cài đặt làm qua **trang quản trị web** (FastAPI, http://127.0.0.1:8686).
+
+### Máy của người dùng
+- Windows 11, Intel i5-11400F, RAM 16 GB, **AMD Radeon RX 560 4 GB, không có NVIDIA** → mọi thứ chạy CPU, không dùng CUDA.
+- Thư mục dự án trên máy: `D:\AYoutubeVuaTin\ANew\AppTuVi\tuvi`
+- Người dùng nói tiếng Việt và không phải lập trình viên. Giao diện, log và thông báo lỗi đều viết **tiếng Việt, dễ hiểu**. Người dùng chỉ bấm đúp **`AppTuVi.bat`**.
+
+---
+
+## 2. Chạy và thử
+
+### Trên Windows (người dùng)
+- Bấm đúp `AppTuVi.bat`. File này tìm Python 3.10–3.13 (không có thì cài Python 3.11 bằng winget), tạo `.venv`, cài lại thư viện khi `requirements.txt` đổi, chạy `playwright install chromium`, rồi mở `pythonw -m tuvi.web` (không hiện cửa sổ đen).
+  - `AppTuVi.bat auto` = bật chế độ tự động, không mở trình duyệt (dùng khi tự chạy lúc mở máy).
+  - `AppTuVi.bat restart` = chờ bản cũ tắt rồi mở bản mới (updater gọi).
+- Bấm đúp khi bản cũ đang chạy: bản mới so "dấu vân tay code" với `/api/status`.build, khác thì gọi `/api/system/shutdown` rồi tự chạy thay.
+
+### Trên máy phát triển (Linux sandbox / máy dev)
+```bash
+pip install -r requirements.txt && playwright install chromium
+python -m tuvi.web --no-browser          # trang quản trị ở 127.0.0.1:8686
+python run.py check                      # các lệnh CLI xem đầu file run.py
+```
+- Không có VieNeu thì đặt `tts.engine: silent` (trong `data/settings.yaml`) để dựng video giọng câm.
+- Mở Chrome có giao diện trên Linux: `xvfb-run -a python -m tuvi.web --no-browser`.
+- Chụp màn hình giao diện để kiểm tra: dùng Playwright headless mở `http://127.0.0.1:8686/#/accounts` …, đồng thời bắt sự kiện `pageerror`.
+- Kiểm tra cú pháp JS: `node --check tuvi/web/static/app.js`.
+- **Giao diện được nạp vào RAM lúc máy chủ khởi động** (`STATIC_CACHE` trong server.py). Sửa file trong `static/` thì phải **khởi động lại máy chủ** mới thấy.
+- Không truy cập được TikTok thật từ sandbox. Phần TikTok được thử bằng `ctx.route(...)` trả trang giả, và monkeypatch `tiktok._open` sang `headless=True`.
+- Mọi đoạn code chạy multiprocessing (dựng hình dùng `spawn`) phải nằm trong `if __name__ == "__main__":`.
+
+---
+
+## 3. Bản đồ code
+
+```
+AppTuVi.bat            File duy nhất người dùng bấm (CRLF, chữ echo không dấu)
+run.py                 CLI: check, login, accounts, proxy-test, voices, trends, make, produce, post, list, serve
+config.yaml            GIÁ TRỊ MẶC ĐỊNH đi kèm code (app không bao giờ ghi file này)
+accounts.example.yaml  Mẫu danh sách tài khoản
+requirements.txt       vieneu, numpy, pillow, pyyaml, requests, soxr, imageio-ffmpeg, playwright, pysocks, fastapi, uvicorn, python-multipart
+assets/emoji/*.png     Biểu tượng 12 con giáp + icon mục (congviec, taichinh, tinhcam, suckhoe, sao, la, hoasen, dongho, lich)
+assets/fonts/          Lora, Montserrat (biến thể), Noto Serif CJK subset
+
+tuvi/__init__.py       Windows + pythonw: chuyển stdout vào logs/console.log, thêm CREATE_NO_WINDOW cho subprocess
+tuvi/amlich.py         Lịch âm Hồ Ngọc Đức (UTC+7)
+tuvi/knowledge.py      CHI, EMOJI, quan hệ tam hợp/lục hợp/xung/hại, day_info(), good_bad_days(), lucky_colors(), HOANG_DAO
+tuvi/trends.py         Quét tin/gợi ý/Trends, pick_chi() chọn con giáp hot
+tuvi/scriptgen.py      build_day_script(), build_month_script() → dict có "scenes" (kiểu Vũ trụ) và "beats" (kiểu Thầy)
+tuvi/cta.py            Chèn đoạn kêu gọi theo dõi cuối video (chạy SAU llm.polish để AI không sửa)
+tuvi/llm.py            AI viết lại câu chữ: gemini | openai | anthropic. CLAUDE_MODELS, effort "low", test()
+tuvi/audio.py          TTS (VieNeu, giọng có sẵn hoặc nhân bản từ file), nhạc nền tự tổng hợp, ducking, SFX ting/whoosh/drum
+tuvi/composer.py       make_video(): kịch bản → TTS từng đoạn → âm thanh → hình → ffmpeg ghép
+tuvi/thay.py           Kiểu "Thầy tử vi": vẽ nhân vật, miệng theo RMS giọng, chớp mắt, gật/lắc đầu theo tone,
+                       phụ đề karaoke, chữ to mở đầu, thẻ CTA (nút + THEO DÕI → ✓ ĐÃ THEO DÕI)
+tuvi/render.py         Kiểu "Vũ trụ" + tiện ích chung: font(), emoji_img(), pill(), ffmpeg_exe()
+tuvi/store.py          SQLite data/apptuvi.db: bảng videos (status ready|posting|posted|failed|expired, account), slots, runs
+tuvi/accounts.py       Đọc accounts.yaml, trộn mặc định, parse_proxy() (ip:port:user:pass, http://u:p@ip:port, socks5)
+tuvi/core.py           Trung tâm: cấu hình, khóa, produce(), tick(), post_row(), đăng nhập, mở Chrome, lấy thông tin kênh
+tuvi/tiktok.py         Playwright: _open(), login_wait(), open_profile(), read_profile()/fetch_profile(), upload()
+tuvi/updater.py        Tự cập nhật (git hoặc zip GitHub), code_fingerprint(), restart()
+tuvi/web/server.py     FastAPI: Job/JOBS, Scheduler, UpdateWatcher, mọi /api/*, phục vụ giao diện từ RAM
+tuvi/web/static/       index.html, app.css, app.js (SPA thuần, không framework, router theo hash #/...)
+```
+
+### Luồng chính
+```
+Scheduler (server.py) → core.tick() mỗi ~30 giây khi bật "Tự động"
+  ├─ tới schedule.produce_at → core.produce(): với mỗi tài khoản → account_jobs() → scriptgen
+  │     → core.build_and_render(): llm.polish(style=…) → cta.apply() → composer.make_video() → store.add_video()
+  └─ tới giờ vàng của tài khoản (trong window_minutes) → store.next_ready() → core.post_row() → tiktok.upload()
+```
+
+### Khóa (đừng phá)
+- `RENDER_LOCK`: chỉ dựng 1 video một lúc (CPU yếu).
+- `BROWSER_LOCK`: chỉ 1 lần đăng TikTok một lúc.
+- `PRODUCE_LOCK`: chỉ 1 lô sản xuất một lúc.
+- `account_lock(name)`: Chrome profile của một tài khoản chỉ được mở bởi 1 việc (đăng, đăng nhập, Mở Chrome, lấy thông tin). `tick()` bỏ qua tài khoản đang bận, `post_row()` chờ tối đa 120 giây.
+- UpdateWatcher chỉ khởi động lại khi mọi khóa rảnh và không có job nào đang chạy.
+
+### Dữ liệu trên máy người dùng (KHÔNG BAO GIỜ commit – repo công khai)
+| Đường dẫn | Nội dung |
+|---|---|
+| `accounts.yaml` | Danh sách tài khoản, **có mật khẩu proxy** |
+| `data/settings.yaml` | Cài đặt người dùng, đè lên config.yaml (`_deep_merge`, list thì thay cả list) |
+| `data/secrets.json` | API key AI (`llm_api_key`) |
+| `data/state.json` | Trạng thái: autorun, login/proxy_check/tiktok của từng tài khoản |
+| `data/apptuvi.db` | Hàng đợi video |
+| `data/avatars/`, `data/voices/` | Ảnh đại diện kênh, file giọng nhân bản |
+| `chrome_profiles/<tên>/` | **Phiên đăng nhập TikTok** |
+| `output/`, `logs/` | Video, nhật ký, ảnh chụp khi đăng lỗi |
+
+Phần mềm **không lưu mật khẩu TikTok**: người dùng tự đăng nhập trong cửa sổ Chrome, phần mềm chỉ giữ profile.
+
+### Cấu hình (config.yaml → data/settings.yaml)
+`channel_name`, `video{style, fps, music_gain, sfx, sfx_gain, workers, keep_work}`, `cta{enabled, button, lines[]}` (dùng `{lich}` = "mỗi ngày"/"mỗi tháng"), `tts{engine, mode, voice, ref_audio}`, `llm{provider, model, api_key_env, api_key, effort}`, `trends{enabled, queries}`, `plan{...}`, `schedule{produce_at, golden_hours, window_minutes}`, `tiktok{enabled, headless, mode, ai_label}`.
+Tài khoản (`ACCOUNT_KEYS` trong core.py): `name, enabled, channel_name, proxy, golden_hours, content[ngay_homnay|ngay_mai|tuoi], tuoi_count, voice, style, mode(post|draft), cta[]`.
+YAML đọc `06:45` không có ngoặc thành số (405) → accounts.py tự đổi lại thành "06:45".
+
+### API (server.py)
+`/api/status` (có `build` = dấu vân tay code), `/api/scheduler/{start|stop}`, `/api/schedule/today`,
+`/api/accounts` (GET/POST), `/api/accounts/{name}` (PUT/DELETE), `…/login`, `…/open` (body `{page: studio|home|upload}`), `…/close`, `…/logout`, `…/proxy-test`, `…/profile`, `…/avatar`, `/api/accounts-profile`, `/api/proxy-test`,
+`/api/videos` (+ `/{id}/file|thumb|post`, PATCH, DELETE), `/api/make`, `/api/produce`, `/api/trends` (+ `/scan`),
+`/api/settings` (GET trả kèm `llm_models`, PUT), `/api/llm/test`, `/api/upload-voice`, `/api/jobs` (+ `/{id}/cancel`), `/api/logs`,
+`/api/update` (+ `/check`, `/apply`, `/settings`), `/api/system` (+ `/autostart`, `/restart`, `/shutdown`), `/api/meta`.
+Việc chạy lâu dùng `start_job(kind, title, fn)`; giao diện theo dõi qua `/api/jobs` và `watchJob(job, cb)` trong app.js.
+Route bắt mọi `/api/*` không tồn tại trả 404 kèm lời nhắn "khởi động lại phần mềm". Route này phải nằm **sau** mọi API khác.
+
+### Giao diện (app.js)
+- Trang (hàm `pageDash`, `pageVideos`, `pageCreate`, `pageAccounts`, `pageTrends`, `pageSettings`, `pageLogs`): `#/`, `#/videos`, `#/create`, `#/accounts`, `#/trends`, `#/settings`, `#/logs`.
+- Hàm dùng chung: `api()`, `toast()`, `openDrawer()`, `modal()`, `confirmBox()`, `watchJob()`, `pill()`, `ic()` (icon SVG), `avatar(name, url)`, `fmtWhen()`, `fmtK()`.
+- Màu sơn mài: `#2A1420` (sidebar), `#A3262E` (đỏ), `#C9A253` (vàng), nền `#F3F2F7`. Tiêu đề font Lora.
+- Trang tự tải lại khi `status.build` đổi (máy chủ vừa khởi động lại bằng code mới).
+
+---
+
+## 4. TikTok – những chỗ dễ vỡ
+
+- Bộ chọn gom ở đầu `tuvi/tiktok.py`: `SEL` (file_input, caption `div[contenteditable]`, post_btn `button[data-e2e="post_video_button"]`, modal) và `TEXTS` (chữ tiếng Việt/Anh của các nút). TikTok đổi giao diện thì sửa ở đây trước.
+- `_dismiss_modals()` đóng các hộp thoại bật lên. Danh sách nút **cố ý không có "Hủy"**, để không lỡ tay hủy video.
+- Trang đăng có mục **"Kiểm tra" → "Kiểm tra nội dung nhanh"** (khoảng 10 phút). Đăng khi chưa kiểm tra xong thì video hiện "Chỉ mình tôi" + "Nội dung đang được xét duyệt". **TikTok tự chuyển công khai sau khi duyệt** → người dùng đã quyết định KHÔNG cần chức năng tự công khai.
+- Lỗi đăng: ảnh chụp toàn trang lưu ở `logs/tiktok_loi_*.png`. `short_err()` rút gọn log lỗi Playwright.
+- `read_profile()`: đọc @id qua `https://www.tiktok.com/passport/web/account/info/` (dùng cookie phiên), dự phòng bằng `__UNIVERSAL_DATA_FOR_REHYDRATION__` (`webapp.app-context`, `webapp.user-detail`). **Chưa thử trên TikTok thật.**
+- `fetch_profile()` mở Chrome có giao diện nhưng đặt cửa sổ ngoài màn hình (`hidden=True`).
+
+---
+
+## 5. Quyết định đã chốt (đừng làm lại)
+
+- **Không viết code tự giải captcha** (captcha xoay hình của TikTok). Đã đề xuất thay thế: phát hiện captcha → tạm dừng, báo người dùng tự kéo trong cửa sổ Chrome, quá 10–15 phút thì dời sang giờ vàng sau. **Người dùng chưa đồng ý làm.**
+- **Bỏ** chức năng tự đổi "Chỉ mình tôi" → "Mọi người" sau khi TikTok duyệt (TikTok tự làm).
+- Không lưu mật khẩu TikTok. Không commit dữ liệu ở mục 3.
+- Cài đặt người dùng ghi vào `data/settings.yaml`, không ghi `config.yaml` (để git pull không xung đột). `migrate_user_config()` chuyển dữ liệu từ bản cũ.
+- AI viết lại: mặc định `claude-sonnet-5-5`, `output_config.effort = "low"` (nếu API báo không nhận effort thì tự gửi lại không có). Kiểu Thầy chỉ gửi `beats` + `caption`, kiểu Vũ trụ chỉ gửi `scenes` + `caption`. Mỗi kịch bản ước tính 300–500 đ với Sonnet. Log ghi số token thật ("Claude … viết lại xong (X token vào, Y token ra)").
+- Câu CTA chèn sau AI, mỗi video chọn ngẫu nhiên một câu (seed theo `script["key"]`).
+- Cập nhật: UpdateWatcher so `code_fingerprint()` (đường dẫn + mtime + dung lượng các file .py/.html/.js/.css + requirements/config/bat) mỗi 30 giây. Đổi thì khởi động lại khi rảnh. Tự cập nhật từ GitHub mỗi `check_hours` (mặc định 6) nếu bật.
+
+## 6. Việc có thể làm tiếp (người dùng chưa yêu cầu chốt)
+
+1. Bỏ cờ `--no-sandbox` mà Playwright tự thêm (Chrome hiện thanh cảnh báo vàng): truyền `chromium_sandbox=True` vào `launch_persistent_context` trên Windows (`os.name == "nt"`). **Đã đề xuất, đang chờ người dùng trả lời.**
+2. Phát hiện captcha khi đăng → tạm dừng và báo người dùng (xem mục 5).
+3. Đo chi phí AI thật từ log token rồi hiện tổng chi phí trong Cài đặt.
+
+---
+
+## 7. Quy ước khi sửa code
+
+- Viết chữ giao diện bằng tiếng Việt, câu ngắn, nói rõ việc cần làm. Lỗi thì nói chuyện gì xảy ra và cách sửa. Tránh thuật ngữ kỹ thuật.
+- Thêm cài đặt mới: giá trị mặc định đặt trong `config.yaml`, đọc bằng `cfg.get(...)` có mặc định, thêm ô trong trang Cài đặt (`pageSettings` trong app.js), và thêm tên mục vào vòng `for sec in (...)` trong `api_settings_save`.
+- Thêm trường tài khoản: thêm vào `ACCOUNT_KEYS` (core.py), `_validate_account` + `account_public` (server.py), form `accountForm` và bảng trong `pageAccounts` (app.js).
+- Sau khi sửa: `python -c "import tuvi.web.server"`, `node --check tuvi/web/static/app.js`, chạy máy chủ và chụp màn hình trang đã sửa, dựng thử video bằng `tts.engine: silent` nếu có đụng phần video.
+- Commit message tiếng Việt, ngắn gọn. Push lên `main`: máy người dùng tự cập nhật trong vài giờ, hoặc ngay khi người dùng `git pull` (khoảng 1 phút sau thì tự khởi động lại).
+- README.md là hướng dẫn cho người dùng cuối. File này (CLAUDE.md) là hướng dẫn cho người sửa code.
