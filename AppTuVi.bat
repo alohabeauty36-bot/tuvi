@@ -3,6 +3,8 @@ setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
 title AppTuVi
+rem Khi tu cap nhat: cho ban cu tat han roi moi cai thu vien / mo lai
+if /i "%~1"=="restart" ping -n 5 127.0.0.1 >nul
 
 rem =====================================================================
 rem  AppTuVi - chi can bam dup file nay.
@@ -61,11 +63,17 @@ copy /y requirements.txt ".venv\req_installed.txt" >nul
 
 :start
 rem ---------- 3. Mo trang quan tri (chay nen, khong can cua so nay) ----------
-if /i "%~1"=="auto" (
-    start "" "%VPYW%" -m tuvi.web --auto --no-browser
-) else (
-    start "" "%VPYW%" -m tuvi.web
-)
+if /i "%~1"=="auto" goto :start_auto
+if /i "%~1"=="restart" goto :start_restart
+start "" "%VPYW%" -m tuvi.web
+exit /b 0
+
+:start_auto
+start "" "%VPYW%" -m tuvi.web --auto --no-browser
+exit /b 0
+
+:start_restart
+start "" "%VPYW%" -m tuvi.web --restart --no-browser
 exit /b 0
 
 :fail

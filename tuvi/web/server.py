@@ -19,7 +19,7 @@ from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import accounts as accounts_mod, core, scriptgen, trends
+from .. import accounts as accounts_mod, core, scriptgen, trends, updater
 from ..knowledge import ANIMAL, CHI, EMOJI, HOURS, day_info, lunar_month_name
 from ..scriptgen import lunar_day_word
 
@@ -138,6 +138,85 @@ class Scheduler:
 SCHED = Scheduler()
 
 
+# ------------------------------------------------------------------ tự cập nhật
+class UpdateWatcher:
+    """- Có ai git pull bằng tay -> tự khởi động lại để chạy code mới.
+    - Bật tự cập nhật -> định kỳ kiểm tra GitHub, có bản mới thì tải về và khởi động lại.
+    Chỉ làm khi phần mềm đang rảnh (không dựng video, không mở Chrome)."""
+
+    def __init__(self):
+        self.started_sha = updater.head_sha()
+        self.started = time.time()
+        self.pending = None  # "reload" | "update"
+        self.busy = False
+
+    def _idle_locks(self):
+        locks = [core.RENDER_LOCK, core.BROWSER_LOCK, core.PRODUCE_LOCK]
+        got = []
+        for lk in locks:
+            if lk.acquire(blocking=False):
+                got.append(lk)
+            else:
+                for g in got:
+                    g.release()
+                return None
+        if any(j.status == "running" and j.kind != "update" for j in list(JOBS.values())):
+            for g in got:
+                g.release()
+            return None
+        return got
+
+    def run_now(self, kind, job=None):
+        """Cập nhật/khởi động lại ngay khi rảnh. Giữ khóa để không việc mới nào bắt đầu."""
+        self.busy = True
+        try:
+            while True:
+                got = self._idle_locks()
+                if got:
+                    break
+                if job is not None:
+                    job.lines.append("Đang chờ việc đang làm xong...")
+                time.sleep(10)
+            if kind == "update":
+                res = updater.apply()
+                if job is not None:
+                    job.lines.append(f"Đã tải bản {res['version'].get('short')}. Đang khởi động lại...")
+                    job.result = res
+                    job.status = "done"
+                    job.finished = time.time()
+                time.sleep(1.5)
+            updater.restart()
+        finally:
+            self.busy = False
+
+    def loop(self):
+        last_check = time.time() - updater.settings()["check_hours"] * 3600 + 180  # kiểm tra lần đầu sau 3 phút
+        while True:
+            time.sleep(60)
+            try:
+                if self.busy:
+                    continue
+                sha = updater.head_sha()
+                if sha and self.started_sha and sha != self.started_sha:
+                    log.info("Code trong thư mục đã thay đổi (git pull). Sẽ khởi động lại khi rảnh.")
+                    self.pending = "reload"
+                    self.run_now("reload")
+                    continue
+                us = updater.settings()
+                if us["auto"] and time.time() - last_check >= us["check_hours"] * 3600:
+                    last_check = time.time()
+                    res = updater.check()
+                    if res.get("behind"):
+                        log.info("Có %d bản cập nhật mới, sẽ tự cập nhật khi rảnh.", res["behind"])
+                        self.pending = "update"
+                        self.run_now("update")
+            except Exception:
+                log.exception("Lỗi khi tự cập nhật")
+
+
+UPD = UpdateWatcher()
+
+
 # ------------------------------------------------------------------ tiện ích
 def cfg():
     return core.load_cfg()
@@ -209,6 +288,8 @@ def api_status():
         "tiktok_enabled": c.get("tiktok", {}).get("enabled", True),
         "time": now.isoformat(timespec="seconds"),
         "first_run": not (ROOT / "accounts.yaml").exists(),
+        "version": UPD.started_sha,
+        "update": {"behind": updater.load_state().get("behind", 0), "pending": UPD.pending},
     }
 
 
@@ -611,6 +692,34 @@ def api_logs(lines: int = 400, level: str = ""):
     return {"lines": out[-lines:]}
 
 
+# ------------------------------------------------------------------ API: cập nhật
+@app.get("/api/update")
+def api_update():
+    return {"version": updater.current_version(), "state": updater.load_state(), "settings": updater.settings(),
+            "pending": UPD.pending}
+
+
+@app.post("/api/update/check")
+def api_update_check():
+    return updater.check()
+
+
+@app.post("/api/update/apply")
+def api_update_apply():
+    if UPD.busy:
+        raise HTTPException(400, "Đang cập nhật rồi.")
+    UPD.pending = "update"
+    return start_job("update", "Cập nhật phần mềm", lambda job: UPD.run_now("update", job)).to_dict()
+
+
+@app.put("/api/update/settings")
+def api_update_settings(p: dict = Body(...)):
+    c = core.load_cfg()
+    c.setdefault("update", {})["auto"] = bool(p.get("auto", True))
+    core.save_cfg(c)
+    return updater.settings()
+
+
 # ------------------------------------------------------------------ API: hệ thống
 def _startup_lnk():
     import os
@@ -675,8 +784,14 @@ def main():
     ap.add_argument("--auto", action="store_true", help="bật chế độ tự động ngay khi mở")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--restart", action="store_true", help="chờ bản cũ tắt hẳn rồi mới mở")
     a = ap.parse_args()
     url = f"http://127.0.0.1:{a.port}"
+    if a.restart:
+        for _ in range(60):
+            if not port_busy(a.port):
+                break
+            time.sleep(1)
     if port_busy(a.port):
         print("AppTuVi đang chạy rồi, mở trang quản trị:", url)
         if not a.no_browser:
@@ -684,6 +799,9 @@ def main():
         return
     core.setup_logging()
     logging.getLogger().addHandler(JobLogHandler())
+    core.migrate_user_config()
+    UPD.started_sha = updater.head_sha()
+    threading.Thread(target=UPD.loop, daemon=True, name="updater").start()
     for noisy in ("uvicorn.access",):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     if a.auto or core.load_state().get("autorun"):

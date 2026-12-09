@@ -51,9 +51,28 @@ def _secrets_path():
     return ROOT / "data" / "secrets.json"
 
 
+def settings_path():
+    """Cài đặt người dùng sửa trên trang quản trị (không nằm trong Git, cập nhật code không ghi đè)."""
+    return ROOT / "data" / "settings.yaml"
+
+
+def _deep_merge(a, b):
+    out = dict(a)
+    for k, v in (b or {}).items():
+        out[k] = _deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
 def load_cfg():
+    """config.yaml = giá trị mặc định (đi theo code); data/settings.yaml = cài đặt của người dùng."""
     with open(ROOT / "config.yaml", encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
+    sp = settings_path()
+    if sp.exists():
+        try:
+            cfg = _deep_merge(cfg, yaml.safe_load(sp.read_text(encoding="utf-8")) or {})
+        except Exception as e:
+            log.warning("Không đọc được %s: %s", sp, e)
     try:  # API key cất riêng trong data/ (không đưa lên Git)
         sec = json.loads(_secrets_path().read_text(encoding="utf-8"))
         if sec.get("llm_api_key"):
@@ -61,6 +80,27 @@ def load_cfg():
     except Exception:
         pass
     return cfg
+
+
+def migrate_user_config():
+    """Bản cũ ghi cài đặt thẳng vào config.yaml (file nằm trong Git) -> chuyển sang data/settings.yaml
+    rồi trả config.yaml về bản gốc, để git pull / tự cập nhật không bị xung đột."""
+    import shutil
+    import subprocess
+    if settings_path().exists() or not (ROOT / ".git").exists() or not shutil.which("git"):
+        return False
+    try:
+        r = subprocess.run(["git", "diff", "--quiet", "--", "config.yaml"], cwd=ROOT, capture_output=True)
+        if r.returncode != 1:
+            return False
+        settings_path().parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "config.yaml", settings_path())
+        subprocess.run(["git", "checkout", "--", "config.yaml"], cwd=ROOT, capture_output=True)
+        log.info("Đã chuyển cài đặt của bạn sang data/settings.yaml.")
+        return True
+    except Exception as e:
+        log.warning("Không chuyển được cài đặt cũ: %s", e)
+        return False
 
 
 def get_store(cfg):
@@ -240,9 +280,10 @@ def save_cfg(cfg):
         sec = {}
     sec["llm_api_key"] = key
     _secrets_path().write_text(json.dumps(sec), encoding="utf-8")
-    txt = "# Cấu hình chung của AppTuVi. Nên sửa trong trang quản trị (Cài đặt).\n" + \
+    txt = "# Cài đặt của bạn, do trang quản trị ghi. Giá trị mặc định nằm trong config.yaml.\n" + \
           yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False, default_flow_style=False)
-    (ROOT / "config.yaml").write_text(txt, encoding="utf-8")
+    settings_path().parent.mkdir(parents=True, exist_ok=True)
+    settings_path().write_text(txt, encoding="utf-8")
 
 
 ACCOUNT_KEYS = ["name", "enabled", "channel_name", "proxy", "golden_hours", "content", "tuoi_count", "voice",

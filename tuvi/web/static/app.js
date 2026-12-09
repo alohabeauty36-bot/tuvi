@@ -114,7 +114,10 @@ function renderChrome() {
   $("#autoBtn").setAttribute("aria-pressed", on);
   $("#autoText").textContent = on ? "Tự động đang chạy" : "Tự động đang tắt";
   const np = st.scheduler.next_produce ? fmtWhen(st.scheduler.next_produce) : "";
-  $("#sideFoot").innerHTML = `<div class="lunar" id="sideLunar"></div><div>${on ? `Làm video lúc ${h(np)}` : "Chế độ tự động đang tắt"}</div>`;
+  const up = st.update || {};
+  $("#sideFoot").innerHTML = `<div class="lunar" id="sideLunar"></div><div>${on ? `Làm video lúc ${h(np)}` : "Chế độ tự động đang tắt"}</div>`
+    + (up.pending ? `<div style="color:var(--gold);margin-top:6px">Đang chờ rảnh để cập nhật...</div>`
+      : up.behind ? `<a href="#/settings" data-to-update style="color:var(--gold);display:block;margin-top:6px">Có ${up.behind} bản cập nhật mới</a>` : "");
   if (S.today) $("#sideLunar").textContent = `${S.today.lunar_text}, ngày ${S.today.day_canchi}`;
   renderNav();
 }
@@ -122,6 +125,8 @@ function renderChrome() {
 async function refreshStatus() {
   try {
     S.status = await api("/api/status");
+    if (S.version && S.status.version && S.version !== S.status.version) { location.reload(); return; }
+    S.version = S.version || S.status.version;
     if (!S.today) S.today = await api("/api/schedule/today");
     renderChrome();
   } catch (e) { /* máy chủ đang bận */ }
@@ -703,7 +708,9 @@ async function pageSettings(v) {
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="tr"></span><span>${label}</span></label>`;
   const row = (title, help, ctl) => `<div class="srow"><div class="lab"><b>${title}</b><span>${help}</span></div><div>${ctl}</div></div>`;
   const vopts = voices.map((x) => `<option value="${h(x.id)}" ${x.id === o.tts.voice ? "selected" : ""}>${h(x.id)} – ${h(x.desc)}</option>`).join("");
-  const sys = await api("/api/system");
+  const [sys, upd] = await Promise.all([api("/api/system"), api("/api/update")]);
+  const ver = upd.version || {};
+  const verText = ver.short ? `${ver.short}${ver.date ? ", " + fmtWhen(ver.date) : ""}${ver.subject ? ": " + ver.subject : ""}` : "Không rõ";
   const secs = [["voice", "Giọng đọc"], ["video", "Video"], ["schedule", "Lịch chạy"], ["tiktok", "Đăng TikTok"], ["ai", "AI viết lại câu chữ"], ["trend", "Nguồn xu hướng"], ["system", "Hệ thống"]];
   v.innerHTML = `<div class="settings"><nav class="toc">${secs.map(([k, l]) => `<a href="#/settings" data-to="${k}">${l}</a>`).join("")}</nav><div>
     <section class="panel sec" id="s-voice"><div class="panel-h"><h2>Giọng đọc</h2></div>
@@ -739,6 +746,9 @@ async function pageSettings(v) {
     </section>
     <section class="panel sec" id="s-system"><div class="panel-h"><h2>Hệ thống</h2></div>
       ${row("Tự chạy khi mở máy", sys.windows ? "Phần mềm tự mở và bật chế độ tự động mỗi khi bạn bật máy tính." : "Chỉ dùng được trên Windows.", `<label class="switch"><input type="checkbox" id="xAuto" ${sys.autostart ? "checked" : ""} ${sys.windows ? "" : "disabled"}><span class="tr"></span><span>Bật</span></label>`)}
+      ${row("Phiên bản", ver.method === "git" ? "Cài bằng git, cập nhật bằng git pull." : "Cài từ file zip, cập nhật bằng cách tải bản mới từ GitHub.", `<span class="small">${h(verText)}</span>`)}
+      ${row("Cập nhật", "Lấy bản mới nhất trên GitHub. Cài đặt, tài khoản, video và phiên đăng nhập được giữ nguyên.", `<div id="updBox"></div>`)}
+      ${row("Tự động cập nhật", "Vài giờ kiểm tra một lần. Có bản mới thì tự tải về và khởi động lại lúc phần mềm đang rảnh. Nếu bạn tự git pull, phần mềm cũng tự chạy code mới.", `<label class="switch"><input type="checkbox" id="xUpd" ${upd.settings.auto ? "checked" : ""}><span class="tr"></span><span>Bật</span></label>`)}
       ${row("Thư mục phần mềm", "Video, nhật ký và dữ liệu nằm trong thư mục này.", `<span class="small">${h(sys.root)}</span>`)}
       ${row("Tắt phần mềm", "Ngừng mọi việc đang chạy, kể cả chế độ tự động. Mở lại bằng file AppTuVi.bat.", `<button class="btn danger" id="xOff">${ic("power")}Tắt phần mềm</button>`)}
     </section>
@@ -751,7 +761,7 @@ async function pageSettings(v) {
   segSet("vStyle", o.video.style || "thay");
   const dirty = (e) => { if (e && e.target && e.target.id === "xAuto") return; $("#saveBar").hidden = false; $("#saveBar").dataset.dirty = "1"; };
   $$(".seg", v).forEach((sg) => $$("button", sg).forEach((b) => b.onclick = () => { segSet(sg.id, b.dataset.v); dirty(); }));
-  $$("input,select", v).forEach((el) => { if (el.id === "xAuto") return; el.addEventListener("input", dirty); el.addEventListener("change", dirty); });
+  $$("input,select", v).forEach((el) => { if (el.id === "xAuto" || el.id === "xUpd") return; el.addEventListener("input", dirty); el.addEventListener("change", dirty); });
   $$(".range", v).forEach((r) => { const i = $("input", r), out = $("output", r); const upd = () => out.textContent = Math.round(i.value * 100) + "%"; i.addEventListener("input", upd); upd(); });
   $$(".toc a", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); $("#s-" + a.dataset.to).scrollIntoView({ behavior: "smooth" }); });
   if (location.hash.includes("#tiktok")) setTimeout(() => $("#s-tiktok").scrollIntoView(), 50);
@@ -762,6 +772,19 @@ async function pageSettings(v) {
     catch (err) { toast(err.message, "err"); e.target.checked = !e.target.checked; }
     $("#saveBar").hidden = !$("#saveBar").dataset.dirty;
   };
+  const drawUpd = (st, msg) => {
+    const box = $("#updBox");
+    if (!box) return;
+    const commits = st.commits || [];
+    box.innerHTML = (st.behind ? `<p style="margin:0 0 8px"><b>Có ${st.behind} bản cập nhật mới</b></p><ul class="small" style="margin:0 0 10px;padding-left:18px">${commits.slice(0, 8).map((c) => `<li>${h(c.subject)} <span class="muted">(${h(fmtWhen(c.date))})</span></li>`).join("")}</ul>`
+      : `<p class="small muted" style="margin:0 0 8px">${h(msg || (st.checked_at ? `Đang là bản mới nhất. Kiểm tra lần cuối ${fmtWhen(st.checked_at)}.` : "Chưa kiểm tra lần nào."))}</p>`)
+      + (st.error ? `<p class="small" style="color:var(--red);margin:0 0 8px">${h(st.error)}</p>` : "")
+      + `<div class="row"><button class="btn sm" id="updCheck">${ic("refresh")}Kiểm tra ngay</button>${st.behind ? `<button class="btn sm primary" id="updApply">${ic("upload")}Cập nhật ngay</button>` : ""}</div>`;
+    $("#updCheck").onclick = async () => { $("#updCheck").disabled = true; drawUpd(await api("/api/update/check", { method: "POST" })); };
+    if ($("#updApply")) $("#updApply").onclick = () => updateFlow();
+  };
+  drawUpd(upd.state || {});
+  $("#xUpd").onchange = async (e) => { await api("/api/update/settings", { method: "PUT", body: { auto: e.target.checked } }); toast(e.target.checked ? "Đã bật tự động cập nhật" : "Đã tắt tự động cập nhật"); };
   $("#xOff").onclick = async () => {
     if (!await confirmBox("Tắt phần mềm?", "Chế độ tự động và mọi việc đang làm sẽ dừng. Mở lại bằng file AppTuVi.bat.", "Tắt phần mềm", true)) return;
     await api("/api/system/shutdown", { method: "POST" });
@@ -782,6 +805,18 @@ async function pageSettings(v) {
     try { await api("/api/settings", { method: "PUT", body }); toast("Đã lưu cài đặt"); $("#saveBar").hidden = true; delete $("#saveBar").dataset.dirty; refreshStatus(); }
     catch (e) { toast(e.message, "err"); }
   };
+}
+
+async function updateFlow() {
+  if (!await confirmBox("Cập nhật phần mềm?", "Phần mềm sẽ tải bản mới rồi tự khởi động lại. Nếu đang làm video hoặc đang đăng, nó sẽ chờ xong rồi mới cập nhật. Cài đặt và dữ liệu của bạn được giữ nguyên.", "Cập nhật ngay")) return;
+  try { await api("/api/update/apply", { method: "POST" }); } catch (e) { return toast(e.message, "err"); }
+  modal(`<div class="spinner"></div><h2>Đang cập nhật</h2><p>Phần mềm đang tải bản mới và khởi động lại. Nếu có thư viện mới cần cài, việc này có thể mất vài phút. Trang sẽ tự tải lại khi xong.</p>`);
+  let down = false;
+  const t0 = Date.now();
+  const iv = setInterval(async () => {
+    try { await fetch("/api/status", { cache: "no-store" }).then((r) => { if (!r.ok) throw 0; }); if (down || Date.now() - t0 > 600000) { clearInterval(iv); location.reload(); } }
+    catch (_) { down = true; }
+  }, 2000);
 }
 
 // ================================================================== NHẬT KÝ

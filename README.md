@@ -71,9 +71,20 @@ python run.py serve                               # chạy tự động không c
 
 ## 3. Cấu hình
 
-Mọi cài đặt đều sửa trong trang quản trị (Cài đặt, Tài khoản). File `config.yaml` và `accounts.yaml` vẫn sửa tay được nếu cần.
+Mọi cài đặt đều sửa trong trang quản trị (Cài đặt, Tài khoản). Cài đặt của bạn lưu ở `data/settings.yaml`, đè lên giá trị mặc định trong `config.yaml`.
 
-## 4. Lưu ý quan trọng
+## 4. Cập nhật phần mềm
+
+Phần mềm **tự cập nhật**, bạn không cần làm gì:
+- Vài giờ một lần, phần mềm kiểm tra GitHub. Có bản mới thì nó tự tải về, tự cài thêm thư viện nếu cần, rồi tự khởi động lại. Việc này chỉ diễn ra lúc phần mềm đang rảnh (không đang làm video, không đang đăng). Tắt được trong **Cài đặt > Hệ thống > Tự động cập nhật**.
+- Nếu bạn tự chạy `git pull`, khoảng 1 phút sau phần mềm nhận ra code đã đổi và tự khởi động lại để chạy code mới.
+- Muốn cập nhật ngay: **Cài đặt > Hệ thống > Kiểm tra ngay > Cập nhật ngay**. Trang quản trị tự tải lại khi xong.
+
+Khi cập nhật, phần mềm giữ nguyên: cài đặt (`data/settings.yaml`), danh sách tài khoản (`accounts.yaml`), API key, video, nhật ký và phiên đăng nhập TikTok. File `config.yaml` chỉ chứa giá trị mặc định đi kèm code. Đừng sửa tay file này; muốn đổi gì thì sửa trong trang quản trị.
+
+Bản cài bằng `git clone` cập nhật bằng git. Bản giải nén từ file zip cập nhật bằng cách tải bản zip mới nhất từ GitHub.
+
+## 5. Lưu ý quan trọng
 
 - **Nên để chế độ "Lưu nháp" trong 1–2 tuần đầu** (Tài khoản > Sửa > Khi tới giờ đăng). Vào TikTok xem lại từng video trước khi đăng, vì nội dung tử vi là để tham khảo và giải trí, bạn chịu trách nhiệm với nội dung đăng lên kênh.
 - **Giao diện TikTok Studio thay đổi thường xuyên.** Nếu đăng lỗi, xem ảnh chụp màn hình trong `logs/` và file `logs/apptuvi.log`. Các bộ chọn nút bấm nằm ở đầu file `tuvi/tiktok.py` (mục `SEL` và `TEXTS`) để dễ sửa.
@@ -82,7 +93,7 @@ Mọi cài đặt đều sửa trong trang quản trị (Cài đặt, Tài kho�
 - **Nhãn AI:** tool cố bật "Nội dung do AI tạo" vì video dùng giọng AI. Nếu TikTok đổi giao diện khiến tool không bật được, log sẽ báo và bạn bật tay.
 - **Tránh nội dung lặp:** các nền tảng hạn chế phân phối với video na ná nhau. Nên bật `llm` để câu chữ đa dạng hơn, thỉnh thoảng đổi giọng và màu sắc, và tự quay thêm video thật xen kẽ.
 
-## 5. Cấu trúc thư mục
+## 6. Cấu trúc thư mục
 
 ```
 AppTuVi/
@@ -104,6 +115,7 @@ AppTuVi/
   tuvi/accounts.py    đọc danh sách tài khoản, proxy
   tuvi/core.py        lõi điều khiển (dùng chung cho trang quản trị và dòng lệnh)
   tuvi/web/           trang quản trị (máy chủ + giao diện)
+  tuvi/updater.py     tự cập nhật từ GitHub
   assets/             font (giấy phép OFL), emoji (Noto Emoji, OFL)
   output/             video đã làm
   logs/               nhật ký, ảnh chụp lỗi
