@@ -157,10 +157,12 @@ def build_and_render(cfg, script, out_dir, trend_note="", acc=None):
 
 def _build_and_render(cfg, script, out_dir, trend_note="", acc=None):
     from .composer import make_video
+    from . import cta
     script = llm.polish(script, cfg.get("llm", {}), trend_note)
     out = Path(out_dir) / f"{script['key']}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
     channel = (acc or {}).get("channel_name", cfg.get("channel_name", ""))
+    script = cta.apply(script, cfg, acc, channel)
     voice = (acc or {}).get("voice") or None
     path, dur = make_video(script, get_tts(cfg), out, vcfg(cfg, acc), channel=channel, voice=voice)
     return script, path, dur
@@ -299,7 +301,7 @@ def save_cfg(cfg):
 
 
 ACCOUNT_KEYS = ["name", "enabled", "channel_name", "proxy", "golden_hours", "content", "tuoi_count", "voice",
-                "style", "mode"]
+                "style", "mode", "cta"]
 
 
 def load_accounts_raw():

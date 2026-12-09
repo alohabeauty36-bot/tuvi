@@ -386,6 +386,135 @@ def make_overlay(text):
     return img
 
 
+# ------------------------------------------------------------------ thẻ kêu gọi cuối video
+CTA_W, CTA_H = 900, 300
+CTA_CY = 1250
+FOLLOW_RED = (236, 52, 78)
+
+
+def _heart(d, cx, cy, r, fill):
+    d.ellipse((cx - r, cy - r * 0.9, cx, cy + r * 0.1), fill=fill)
+    d.ellipse((cx, cy - r * 0.9, cx + r, cy + r * 0.1), fill=fill)
+    d.polygon([(cx - r * 0.97, cy - r * 0.25), (cx + r * 0.97, cy - r * 0.25), (cx, cy + r * 0.95)], fill=fill)
+
+
+def _bubble(d, cx, cy, r, fill, dots):
+    d.rounded_rectangle((cx - r, cy - r * 0.78, cx + r, cy + r * 0.55), radius=r * 0.5, fill=fill)
+    d.polygon([(cx - r * 0.45, cy + r * 0.4), (cx - r * 0.7, cy + r * 0.95), (cx - r * 0.05, cy + r * 0.5)], fill=fill)
+    for k in (-1, 0, 1):
+        x = cx + k * r * 0.42
+        d.ellipse((x - r * 0.12, cy - r * 0.23, x + r * 0.12, cy + r * 0.01), fill=dots)
+
+
+def _share(d, cx, cy, r, fill):
+    d.polygon([(cx + r, cy - r * 0.1), (cx + r * 0.05, cy - r * 0.85), (cx + r * 0.05, cy - r * 0.42),
+               (cx - r * 0.95, cy - r * 0.3), (cx - r * 0.75, cy + r * 0.75), (cx - r * 0.35, cy + r * 0.05),
+               (cx + r * 0.05, cy + r * 0.05), (cx + r * 0.05, cy + r * 0.62)], fill=fill)
+
+
+def make_cta_panel(handle, name_w=300):
+    S = 2
+    img = Image.new("RGBA", (CTA_W * S, CTA_H * S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((2, 2, CTA_W * S - 3, CTA_H * S - 3), radius=40 * S, fill=(30, 14, 26, 240),
+                        outline=GOLD + (230,), width=4 * S)
+    # ảnh đại diện: vòng tròn vàng có chữ "Thầy"
+    ax, ay, ar = 104 * S, 92 * S, 56 * S
+    d.ellipse((ax - ar, ay - ar, ax + ar, ay + ar), fill=(118, 36, 48), outline=GOLD, width=4 * S)
+    fa = font(LORA, 34 * S, "Bold")
+    d.text((ax - fa.getlength("Thầy") / 2, ay - 26 * S), "Thầy", font=fa, fill=CREAM)
+    name = handle or "Kênh tử vi của thầy"
+    size = 40
+    fn = font(MONT, size * S, "Bold")
+    while fn.getlength(name) > name_w * S and size > 24:
+        size -= 2
+        fn = font(MONT, size * S, "Bold")
+    while fn.getlength(name) > name_w * S and len(name) > 4:
+        name = name[:-2].rstrip() + "…"
+    d.text((182 * S, 52 * S), name, font=fn, fill=CREAM)
+    fs = font(MONT, 28 * S, "Regular")
+    d.text((182 * S, 104 * S), "Tử vi 12 con giáp", font=fs, fill=MUTED)
+    d.line((48 * S, 172 * S, (CTA_W - 48) * S, 172 * S), fill=GOLD + (90,), width=2 * S)
+    fi = font(MONT, 30 * S, "SemiBold")
+    items = [("tim", "Thả tim"), ("bl", "Bình luận"), ("cs", "Chia sẻ")]
+    for i, (k, lab) in enumerate(items):
+        cx = (CTA_W * S) * (i * 2 + 1) / 6
+        iw = 42 * S + 14 * S + fi.getlength(lab)
+        x0 = cx - iw / 2
+        icx, icy = x0 + 21 * S, 236 * S
+        if k == "tim":
+            _heart(d, icx, icy, 22 * S, FOLLOW_RED)
+        elif k == "bl":
+            _bubble(d, icx, icy, 22 * S, CREAM, (30, 14, 26))
+        else:
+            _share(d, icx, icy, 22 * S, GOLD)
+        d.text((x0 + 56 * S, icy - 20 * S), lab, font=fi, fill=CREAM)
+    return img.resize((CTA_W, CTA_H), Image.LANCZOS)
+
+
+def make_cta_button(text, done=False):
+    """Nút đỏ "+ THEO DÕI"; sau khi "chạm" đổi thành nút tối "✓ ĐÃ THEO DÕI" (dấu tích vẽ tay vì font không có)."""
+    S = 2
+    f = font(MONT, 34 * S, "Bold")
+    label = ("ĐÃ " + text) if done else ("+ " + text)
+    mark = 40 * S if done else 0
+    w = int(max(240 * S, f.getlength("ĐÃ " + text) + 40 * S + 56 * S))
+    h = 80 * S
+    img = Image.new("RGBA", (w + 4, h + 4), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    if done:
+        d.rounded_rectangle((2, 2, w, h), radius=22 * S, fill=(70, 52, 62), outline=GOLD + (200,), width=3 * S)
+        col = GOLD
+    else:
+        d.rounded_rectangle((2, 2, w, h), radius=22 * S, fill=FOLLOW_RED)
+        col = (255, 255, 255)
+    bb = d.textbbox((0, 0), label, font=f)
+    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    x = (w - tw - mark) / 2 - bb[0] + 2 + mark
+    y = (h - th) / 2 - bb[1] + 2
+    d.text((x, y), label, font=f, fill=col)
+    if done:
+        cx, cy = x + bb[0] - mark + 4 * S, y + bb[1] + th / 2
+        d.line([(cx, cy), (cx + 8 * S, cy + 9 * S), (cx + 24 * S, cy - 11 * S)], fill=col, width=5 * S, joint="curve")
+    return img.resize((img.width // S, img.height // S), Image.LANCZOS)
+
+
+def draw_cta(img, bt, t):
+    """Thẻ theo dõi bật lên ở đoạn cuối, nút đỏ nhấp nháy rồi chuyển thành "Đã theo dõi"."""
+    c = R.get("cta")
+    if not c:
+        return
+    xo = t - bt["t0"]
+    if xo < 0:
+        return
+    s = back_ease(xo / 0.4)
+    a = min(1.0, xo / 0.18)
+    panel = c["panel"].copy()
+    tap = bt["ss"] + 0.55 * max(0.5, bt["t1"] - bt["ss"])
+    done = t >= tap
+    btn = c["done"] if done else c["follow"]
+    bx, by = CTA_W - 40 - btn.width, 52
+    if not done:
+        p = 1 + 0.045 * math.sin(max(0.0, xo - 0.4) * 2 * math.pi * 1.4)
+        b2 = btn.resize((int(btn.width * p), int(btn.height * p)), Image.BILINEAR)
+        panel.alpha_composite(b2, (int(bx - (b2.width - btn.width) / 2), int(by - (b2.height - btn.height) / 2)))
+    else:
+        k = t - tap
+        p = 1 + 0.12 * math.exp(-k / 0.12) * math.sin(k * 30) if k < 0.6 else 1.0
+        b2 = btn.resize((max(1, int(btn.width * p)), max(1, int(btn.height * p))), Image.BILINEAR)
+        panel.alpha_composite(b2, (int(bx - (b2.width - btn.width) / 2), int(by - (b2.height - btn.height) / 2)))
+        if k < 0.7:  # gợn sóng ở chỗ "chạm"
+            lay = Image.new("RGBA", panel.size, (0, 0, 0, 0))
+            ld = ImageDraw.Draw(lay)
+            cx, cy = bx + btn.width / 2, by + btn.height / 2
+            r = 30 + 170 * (k / 0.7)
+            ld.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 255, 255, int(200 * (1 - k / 0.7))), width=6)
+            panel.alpha_composite(lay)
+    if s < 0.995:
+        panel = panel.resize((max(1, int(CTA_W * s)), max(1, int(CTA_H * s))), Image.BILINEAR)
+    img.alpha_composite(fade(panel, a), (int(540 - panel.width / 2), int(CTA_CY - panel.height / 2)))
+
+
 # ------------------------------------------------------------------ dựng khung hình
 R = {}
 
@@ -403,6 +532,13 @@ def init(plan):
     R["icons"] = {}
     R["page_starts"] = [p["t0"] for p in plan["pages"]]
     R["beat_starts"] = [b["t0"] for b in plan["beats"]]
+    cta = next((b["cta"] for b in plan["beats"] if b.get("cta")), None)
+    R["cta"] = None
+    if cta:
+        btn = cta.get("button") or "THEO DÕI"
+        follow, done = make_cta_button(btn), make_cta_button(btn, done=True)
+        R["cta"] = {"panel": make_cta_panel(cta.get("handle", ""), name_w=CTA_W - 40 - done.width - 182 - 24),
+                    "follow": follow, "done": done}
 
 
 def calendar_icon(top, big, size=112):
@@ -512,6 +648,9 @@ def draw_frame(f):
             shake = 7 * math.sin(xo * 70) * max(0.0, 1 - xo / 0.5)
             img.alpha_composite(fade(o, max(0.0, a)), (int(540 - o.width / 2 + shake), int(1120 - o.height / 2)))
 
+    if bt.get("cta"):
+        draw_cta(img, bt, t)
+
     # --- phụ đề karaoke
     if t < pg["ss"]:
         cw = -1
@@ -593,7 +732,8 @@ def build_plan(beats, beat_starts, beat_voice_lens, lead, tail):
     for i, (b, s0, vl) in enumerate(zip(beats, beat_starts, beat_voice_lens)):
         ss = s0 + lead
         btl.append({"t0": s0, "ss": ss, "t1": ss + vl + tail, "tone": b.get("tone", "neutral"),
-                    "overlay": b.get("overlay"), "glow": b.get("glow", False), "sfx": b.get("sfx")})
+                    "overlay": b.get("overlay"), "glow": b.get("glow", False), "sfx": b.get("sfx"),
+                    "cta": b.get("cta")})
         ps = split_pages(b["text"])
         weights = [len(p) for p in ps]
         tot = sum(weights) or 1

@@ -15,6 +15,15 @@ video:
   workers: 0                        # số luồng dựng hình, 0 = tự động
   keep_work: false                  # true = giữ file tạm để kiểm tra
 
+cta:                                # Kêu gọi ở cuối mọi video (theo dõi, thả tim, chia sẻ)
+  enabled: true
+  button: "THEO DÕI"                # chữ trên nút đỏ ở cuối video
+  lines:                            # mỗi video chọn ngẫu nhiên 1 câu; {lich} = "mỗi ngày" hoặc "mỗi tháng"
+    - "Thấy đúng thì thả tim và nhấn theo dõi kênh, {lich} thầy đều xem vận may cho bạn nhé!"
+    - "Lưu video lại, gửi cho người thân cùng tuổi, và nhấn theo dõi để không bỏ lỡ tử vi {lich} nhé!"
+    - "Nhấn theo dõi kênh ngay, thầy sẽ báo vận may cho con giáp của bạn {lich}."
+    - "Thả một tim để lấy may, chia sẻ cho người mình thương, và theo dõi kênh để xem tiếp {lich} nhé!"
+
 tts:
   engine: vieneu                    # vieneu | silent (silent = không giọng, để chạy thử)
   mode: v3turbo                     # v3turbo (chuẩn) | v3nano (máy yếu)

@@ -250,6 +250,7 @@ def account_public(a, c=None):
         "proxy_server": a["proxy_cfg"]["server"] if a["proxy_cfg"] else "",
         "golden_hours": a["golden_hours"], "content": a["content"], "tuoi_count": a.get("tuoi_count", 0),
         "voice": a.get("voice", ""), "style": a.get("style", "thay"), "mode": a.get("mode", "post"),
+        "cta": a.get("cta") or [],
         "logged_in": core.is_logged_in(a), "login_state": s.get("login"), "last_post": s.get("last_post"),
         "chrome_open": a["name"] in OPEN_PROFILES and OPEN_PROFILES[a["name"]].status == "running",
         "busy": core.account_busy(a["name"]),
@@ -377,7 +378,17 @@ def _validate_account(a):
             "proxy": str(a.get("proxy") or "").strip(), "golden_hours": sorted(set(hours)), "content": content,
             "tuoi_count": max(0, min(6, int(a.get("tuoi_count") or 0))), "voice": str(a.get("voice") or ""),
             "style": a.get("style") if a.get("style") in ("thay", "cosmic") else "thay",
-            "mode": a.get("mode") if a.get("mode") in ("post", "draft") else "draft"}
+            "mode": a.get("mode") if a.get("mode") in ("post", "draft") else "draft",
+            "cta": _cta_lines(a.get("cta"))}
+
+
+def _cta_lines(v):
+    if isinstance(v, str):
+        v = v.splitlines()
+    out = [str(x).strip() for x in (v or []) if str(x).strip()]
+    if any(len(x) > 220 for x in out):
+        raise HTTPException(400, "Mỗi câu kêu gọi nên ngắn, tối đa 220 ký tự.")
+    return out[:12]
 
 
 @app.post("/api/accounts")
@@ -654,9 +665,12 @@ def api_settings():
 @app.put("/api/settings")
 def api_settings_save(new: dict = Body(...)):
     c = cfg()
-    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok"):
+    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok", "cta"):
         if isinstance(new.get(sec), dict):
             c.setdefault(sec, {}).update(new[sec])
+    if isinstance(new.get("cta"), dict):
+        c["cta"]["lines"] = _cta_lines(new["cta"].get("lines"))
+        c["cta"]["button"] = str(c["cta"].get("button") or "").strip()[:16]
     if "channel_name" in new:
         c["channel_name"] = str(new["channel_name"])
     k = (new.get("llm") or {}).get("api_key")

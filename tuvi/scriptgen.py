@@ -226,7 +226,7 @@ def build_month_script(chi: int, year: int, month: int, channel="", salt=""):
     scenes.append({
         "type": "outro", "kicker": f"SANG THÁNG {nm}", "title": title, "body": body,
         "cta": "Theo dõi để xem tử vi 12 con giáp mỗi tháng", "disclaimer": DISCLAIMER,
-        "voice": f"Sang tháng {nm}, {body_voice}. Hãy theo dõi kênh để xem tử vi 12 con giáp mỗi tháng nhé.",
+        "voice": f"Sang tháng {nm}, {body_voice}.",
     })
 
     slug = ascii_slug(X)
@@ -325,7 +325,7 @@ def build_day_script(d: dt.date, label="HÔM NAY", channel="", salt=""):
     scenes.append({
         "type": "outro", "kicker": "CHÚC BẠN", "title": "Một ngày bình an", "body": "Bạn thuộc con giáp nào?\nBình luận bên dưới nhé",
         "cta": "Theo dõi để xem tử vi mỗi ngày", "disclaimer": DISCLAIMER,
-        "voice": "Bạn thuộc con giáp nào? Bình luận bên dưới nhé. Theo dõi kênh để xem tử vi mỗi ngày. Chúc bạn một ngày bình an.",
+        "voice": "Bạn thuộc con giáp nào? Bình luận bên dưới nhé. Chúc bạn một ngày bình an.",
     })
     ds = f"{d.day:02d}/{d.month:02d}/{d.year}"
     beats = [

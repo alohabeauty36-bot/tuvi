@@ -448,10 +448,11 @@ def sc_outro(sc, script, channel=""):
         El(text_img(sc["kicker"], font(MONT, 40, "SemiBold"), GOLD, tracking=8), 540, 330, 0.2),
         El(fit_img(sc["title"], LORA, "Bold", 120, CREAM, glow=(20, (255, 200, 120), 0.5)), 540, 400, 0.5, rise=60),
         El(text_img(sc["body"], font(LORA_I, 52, "Italic"), GOLD, lh=1.4, maxw=900), 540, 590, 1.2),
-        El(pill(sc["cta"], font(MONT, 34, "SemiBold"), (30, 18, 40, 255), GOLD + (255,), padx=40, pady=22),
-           540, 1260, 2.4, pop=True, rise=0, dur=0.4),
         El(text_img(sc["disclaimer"], font(MONT, 30, "Regular"), MUTED), 540, 1390, 3.0),
     ]
+    if sc.get("cta"):
+        els.append(El(pill(sc["cta"], font(MONT, 34, "SemiBold"), (30, 18, 40, 255), GOLD + (255,), padx=40, pady=22),
+                      540, 1260, 2.4, pop=True, rise=0, dur=0.4))
     if channel:
         els.append(El(text_img(channel, font(MONT, 34, "SemiBold"), CREAM, tracking=3), 540, 1160, 2.8))
     return els

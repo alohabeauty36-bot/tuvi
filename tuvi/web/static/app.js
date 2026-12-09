@@ -613,7 +613,7 @@ function accountForm(a, data) {
     <div class="drawer-h"><h2>${isNew ? "Thêm tài khoản" : `Sửa ${h(f.name)}`}</h2><button class="btn ghost x" data-close aria-label="Đóng">${ic("x")}</button></div>
     <div class="drawer-b">
       <div class="field"><label for="aName">Tên gọi trong phần mềm</label><input class="input" id="aName" value="${h(f.name)}" ${isNew ? "" : "readonly"} maxlength="24"><div class="help">${isNew ? "Chữ không dấu, số, gạch dưới. Ví dụ kenh1, tuvi_ngo. Không đổi được sau khi tạo." : "Tên gọi không đổi được vì gắn với Chrome riêng của tài khoản."}</div></div>
-      <div class="field"><label for="aCh">Tên kênh TikTok</label><input class="input" id="aCh" value="${h(f.channel_name)}" placeholder="@tenkenh"><div class="help">Hiện ở cuối video kiểu Vũ trụ.</div></div>
+      <div class="field"><label for="aCh">Tên kênh TikTok</label><input class="input" id="aCh" value="${h(f.channel_name)}" placeholder="@tenkenh"><div class="help">Hiện trên thẻ theo dõi ở cuối video.</div></div>
       <div class="field"><label for="aProxy">Proxy</label><div class="row" style="flex-wrap:nowrap"><input class="input" id="aProxy" value="${h(f.proxy)}" placeholder="Để trống nếu không dùng"><button class="btn" id="aPT">${ic("globe")}Kiểm tra</button></div>
         <div class="help" id="aPTr">Dạng ip:port:user:pass, http://user:pass@ip:port hoặc ip:port. SOCKS5 chỉ dùng loại không mật khẩu.</div></div>
       <div class="field"><div class="lab">Giờ đăng mỗi ngày</div><div class="chips" id="aHours"></div>
@@ -625,6 +625,7 @@ function accountForm(a, data) {
         <div class="row" style="margin-top:6px"><label class="btn sm" for="aVoiceUp">${ic("upload")}Dùng giọng riêng từ file ghi âm</label><input type="file" id="aVoiceUp" accept=".wav,.mp3,.flac,.m4a" hidden></div>
         <div class="help">File ghi âm 3–8 giây, rõ tiếng, không nhạc nền. Chỉ dùng giọng của bạn hoặc người đã đồng ý.</div></div>
       <div class="field"><div class="lab">Kiểu video</div><div class="tiles" id="aStyle"><button class="tile" data-s="thay"><b>Thầy tử vi</b><span>Ông thầy hoạt hình nhép miệng, phụ đề karaoke</span></button><button class="tile" data-s="cosmic"><b>Vũ trụ</b><span>Đồ họa vòng 12 con giáp, chữ chuyển động</span></button></div></div>
+      <div class="field"><label for="aCta">Câu kêu gọi riêng cuối video</label><textarea class="input" id="aCta" rows="3" placeholder="Để trống để dùng câu chung trong Cài đặt">${h((f.cta || []).join("\n"))}</textarea><div class="help">Mỗi dòng một câu. Ví dụ: Theo dõi kênh để xem tử vi {lich} nhé!</div></div>
       <div class="field"><div class="lab">Khi tới giờ đăng</div><div class="seg" id="aMode"><button data-m="draft">Lưu nháp để tôi duyệt</button><button data-m="post">Đăng luôn</button></div></div>
       <label class="switch field" style="flex-direction:row"><input type="checkbox" id="aEn" ${f.enabled ? "checked" : ""}><span class="tr"></span><span>Bật tài khoản này</span></label>
     </div>
@@ -660,7 +661,7 @@ function accountForm(a, data) {
     } catch (err) { out.innerHTML = `<span style="color:var(--red)">${h(err.message)}</span>`; }
   };
   $("#aSave").onclick = async () => {
-    Object.assign(f, { name: $("#aName").value.trim(), channel_name: $("#aCh").value.trim(), proxy: $("#aProxy").value.trim(), tuoi_count: +$("#aTuoi").value, voice: $("#aVoice").value, enabled: $("#aEn").checked });
+    Object.assign(f, { name: $("#aName").value.trim(), channel_name: $("#aCh").value.trim(), proxy: $("#aProxy").value.trim(), tuoi_count: +$("#aTuoi").value, voice: $("#aVoice").value, enabled: $("#aEn").checked, cta: $("#aCta").value.split("\n").map((x) => x.trim()).filter(Boolean) });
     try {
       await api(isNew ? "/api/accounts" : `/api/accounts/${f.name}`, { method: isNew ? "POST" : "PUT", body: f });
       toast(isNew ? `Đã thêm ${f.name}` : `Đã lưu ${f.name}`);
@@ -732,14 +733,14 @@ async function pageTrends(v) {
 async function pageSettings(v) {
   const { settings: s, voices } = await api("/api/settings");
   const o = JSON.parse(JSON.stringify(s));
-  ["video", "tts", "llm", "trends", "schedule", "tiktok"].forEach((k) => o[k] = o[k] || {});
+  ["video", "tts", "llm", "trends", "schedule", "tiktok", "cta"].forEach((k) => o[k] = o[k] || {});
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="tr"></span><span>${label}</span></label>`;
   const row = (title, help, ctl) => `<div class="srow"><div class="lab"><b>${title}</b><span>${help}</span></div><div>${ctl}</div></div>`;
   const vopts = voices.map((x) => `<option value="${h(x.id)}" ${x.id === o.tts.voice ? "selected" : ""}>${h(x.id)} – ${h(x.desc)}</option>`).join("");
   const [sys, upd] = await Promise.all([api("/api/system"), api("/api/update")]);
   const ver = upd.version || {};
   const verText = ver.short ? `${ver.short}${ver.date ? ", " + fmtWhen(ver.date) : ""}${ver.subject ? ": " + ver.subject : ""}` : "Không rõ";
-  const secs = [["voice", "Giọng đọc"], ["video", "Video"], ["schedule", "Lịch chạy"], ["tiktok", "Đăng TikTok"], ["ai", "AI viết lại câu chữ"], ["trend", "Nguồn xu hướng"], ["system", "Hệ thống"]];
+  const secs = [["voice", "Giọng đọc"], ["video", "Video"], ["cta", "Kêu gọi cuối video"], ["schedule", "Lịch chạy"], ["tiktok", "Đăng TikTok"], ["ai", "AI viết lại câu chữ"], ["trend", "Nguồn xu hướng"], ["system", "Hệ thống"]];
   v.innerHTML = `<div class="settings"><nav class="toc">${secs.map(([k, l]) => `<a href="#/settings" data-to="${k}">${l}</a>`).join("")}</nav><div>
     <section class="panel sec" id="s-voice"><div class="panel-h"><h2>Giọng đọc</h2></div>
       ${row("Bộ đọc", "VieNeu-TTS chạy ngay trên máy, không cần Internet sau lần tải đầu.", `<select class="input" id="tEngine"><option value="vieneu">VieNeu-TTS</option><option value="silent">Không giọng (chỉ để thử)</option></select>`)}
@@ -751,7 +752,12 @@ async function pageSettings(v) {
       ${row("Âm lượng nhạc nền", "So với giọng đọc. Nhạc tự nhỏ lại khi thầy nói.", `<div class="range"><input type="range" id="vMusic" min="0" max="0.6" step="0.05" value="${o.video.music_gain ?? 0.25}"><output></output></div>`)}
       ${row("Hiệu ứng âm thanh", "Tiếng chuông khi sang mục, tiếng vút khi đổi câu, tiếng trống ở câu mở đầu.", `${sw("vSfx", o.video.sfx !== false, "Bật")}<div class="range" style="margin-top:10px"><input type="range" id="vSfxGain" min="0" max="1" step="0.05" value="${o.video.sfx_gain ?? 0.5}"><output></output></div>`)}
       ${row("Số luồng dựng hình", "0 là tự động theo số nhân CPU. Giảm nếu máy bị chậm khi đang làm video.", `<input type="number" class="input" id="vWorkers" min="0" max="16" value="${o.video.workers || 0}" style="max-width:120px">`)}
-      ${row("Tên kênh mặc định", "Hiện ở cuối video kiểu Vũ trụ khi tài khoản chưa đặt tên kênh.", `<input class="input" id="cName" value="${h(o.channel_name || "")}">`)}
+      ${row("Tên kênh mặc định", "Hiện trên thẻ theo dõi cuối video khi tài khoản chưa đặt tên kênh.", `<input class="input" id="cName" value="${h(o.channel_name || "")}">`)}
+    </section>
+    <section class="panel sec" id="s-cta"><div class="panel-h"><h2>Kêu gọi cuối video</h2></div>
+      ${row("Kêu gọi theo dõi", "Cuối mỗi video, thầy nhắc người xem thả tim, chia sẻ và theo dõi kênh. Màn hình hiện thẻ kênh có nút theo dõi.", sw("cOn", o.cta.enabled !== false, "Bật"))}
+      ${row("Câu thầy đọc", "Mỗi dòng một câu, mỗi video chọn ngẫu nhiên một câu để đỡ lặp. Viết {lich} để phần mềm tự thay bằng “mỗi ngày” hoặc “mỗi tháng”. Từng tài khoản có thể đặt câu riêng.", `<textarea class="input" id="cLines" rows="5">${h((o.cta.lines || []).join("\n"))}</textarea>`)}
+      ${row("Chữ trên nút", "Nút đỏ trên thẻ kênh. Sau khi thầy nói, nút tự đổi thành “Đã …”.", `<input class="input" id="cBtn" maxlength="16" value="${h(o.cta.button || "THEO DÕI")}" style="max-width:220px">`)}
     </section>
     <section class="panel sec" id="s-schedule"><div class="panel-h"><h2>Lịch chạy</h2></div>
       ${row("Giờ làm video mỗi ngày", "Phần mềm tìm chủ đề hot và làm video cho mọi tài khoản vào giờ này.", `<input type="time" class="input" id="pAt" value="${h(o.schedule.produce_at || "04:30")}" style="max-width:160px">`)}
@@ -789,7 +795,7 @@ async function pageSettings(v) {
   segSet("vStyle", o.video.style || "thay");
   const dirty = (e) => { if (e && e.target && e.target.id === "xAuto") return; $("#saveBar").hidden = false; $("#saveBar").dataset.dirty = "1"; };
   $$(".seg", v).forEach((sg) => $$("button", sg).forEach((b) => b.onclick = () => { segSet(sg.id, b.dataset.v); dirty(); }));
-  $$("input,select", v).forEach((el) => { if (el.id === "xAuto" || el.id === "xUpd") return; el.addEventListener("input", dirty); el.addEventListener("change", dirty); });
+  $$("input,select,textarea", v).forEach((el) => { if (el.id === "xAuto" || el.id === "xUpd") return; el.addEventListener("input", dirty); el.addEventListener("change", dirty); });
   $$(".range", v).forEach((r) => { const i = $("input", r), out = $("output", r); const upd = () => out.textContent = Math.round(i.value * 100) + "%"; i.addEventListener("input", upd); upd(); });
   $$(".toc a", v).forEach((a) => a.onclick = (e) => { e.preventDefault(); $("#s-" + a.dataset.to).scrollIntoView({ behavior: "smooth" }); });
   if (location.hash.includes("#tiktok")) setTimeout(() => $("#s-tiktok").scrollIntoView(), 50);
@@ -829,6 +835,7 @@ async function pageSettings(v) {
       tiktok: { enabled: $("#kOn").checked, headless: !$("#kShow").checked, ai_label: $("#kAi").checked },
       llm: { provider: $("#lProv").value, model: $("#lModel").value, api_key: $("#lKey").value },
       trends: { enabled: $("#rOn").checked, queries: list($("#rQ").value) },
+      cta: { enabled: $("#cOn").checked, button: $("#cBtn").value.trim(), lines: $("#cLines").value.split("\n").map((x) => x.trim()).filter(Boolean) },
     };
     try { await api("/api/settings", { method: "PUT", body }); toast("Đã lưu cài đặt"); $("#saveBar").hidden = true; delete $("#saveBar").dataset.dirty; refreshStatus(); }
     catch (e) { toast(e.message, "err"); }

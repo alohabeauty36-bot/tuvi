@@ -84,6 +84,9 @@ def make_video_thay(script, tts, out_path, vcfg, voice=None):
                 events.append((max(0.0, b["t0"] - 0.05), "ting"))
             if b.get("overlay"):
                 events.append((b["t0"] + 0.02, "whoosh"))
+            if b.get("cta"):  # thẻ theo dõi bật lên + tiếng "ting" lúc nút chuyển "Đã theo dõi"
+                events.append((b["t0"] + 0.02, "whoosh"))
+                events.append((b["ss"] + 0.55 * max(0.5, b["t1"] - b["ss"]), "ting"))
             if b.get("sfx") == "drum":
                 events.append((b["t0"] + (0.12 if b.get("overlay") else 0.18), "drum"))
         for p in pages:
