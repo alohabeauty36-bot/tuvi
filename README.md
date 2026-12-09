@@ -79,7 +79,9 @@ Mọi cài đặt đều sửa trong trang quản trị (Cài đặt, Tài kho�
 
 Phần mềm **tự cập nhật**, bạn không cần làm gì:
 - Vài giờ một lần, phần mềm kiểm tra GitHub. Có bản mới thì nó tự tải về, tự cài thêm thư viện nếu cần, rồi tự khởi động lại. Việc này chỉ diễn ra lúc phần mềm đang rảnh (không đang làm video, không đang đăng). Tắt được trong **Cài đặt > Hệ thống > Tự động cập nhật**.
-- Nếu bạn tự chạy `git pull`, khoảng 1 phút sau phần mềm nhận ra code đã đổi và tự khởi động lại để chạy code mới.
+- Nếu bạn tự kéo code về (`git pull`, GitHub Desktop hay chép đè file), khoảng 1 phút sau phần mềm nhận ra code đã đổi và tự khởi động lại để chạy code mới. Nếu đang làm video, đang đăng hoặc đang mở Chrome, nó chờ xong việc rồi mới khởi động lại.
+- Bấm đúp `AppTuVi.bat` lúc phần mềm đang chạy bản cũ thì bản cũ tự tắt và bản mới chạy thay.
+- Muốn khởi động lại bằng tay: **Cài đặt > Hệ thống > Khởi động lại**.
 - Muốn cập nhật ngay: **Cài đặt > Hệ thống > Kiểm tra ngay > Cập nhật ngay**. Trang quản trị tự tải lại khi xong.
 
 Khi cập nhật, phần mềm giữ nguyên: cài đặt (`data/settings.yaml`), danh sách tài khoản (`accounts.yaml`), API key, video, nhật ký và phiên đăng nhập TikTok. File `config.yaml` chỉ chứa giá trị mặc định đi kèm code. Đừng sửa tay file này; muốn đổi gì thì sửa trong trang quản trị.

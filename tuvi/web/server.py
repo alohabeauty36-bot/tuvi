@@ -146,6 +146,7 @@ class UpdateWatcher:
 
     def __init__(self):
         self.started_sha = updater.head_sha()
+        self.started_fp = updater.code_fingerprint()
         self.started = time.time()
         self.pending = None  # "reload" | "update"
         self.busy = False
@@ -192,13 +193,13 @@ class UpdateWatcher:
     def loop(self):
         last_check = time.time() - updater.settings()["check_hours"] * 3600 + 180  # kiểm tra lần đầu sau 3 phút
         while True:
-            time.sleep(60)
+            time.sleep(30)
             try:
                 if self.busy:
                     continue
-                sha = updater.head_sha()
-                if sha and self.started_sha and sha != self.started_sha:
-                    log.info("Code trong thư mục đã thay đổi (git pull). Sẽ khởi động lại khi rảnh.")
+                if updater.code_fingerprint() != self.started_fp:
+                    time.sleep(5)  # chờ chép/pull xong hết các file
+                    log.info("Code trong thư mục đã thay đổi. Sẽ khởi động lại khi rảnh để chạy code mới.")
                     self.pending = "reload"
                     self.run_now("reload")
                     continue
@@ -292,6 +293,7 @@ def api_status():
         "time": now.isoformat(timespec="seconds"),
         "first_run": not (ROOT / "accounts.yaml").exists(),
         "version": UPD.started_sha,
+        "build": UPD.started_fp,
         "update": {"behind": updater.load_state().get("behind", 0), "pending": UPD.pending},
     }
 
@@ -793,6 +795,15 @@ def api_autostart(p: dict = Body(...)):
     return {"autostart": lnk.exists()}
 
 
+@app.post("/api/system/restart")
+def api_restart():
+    """Khởi động lại để chạy code mới. Chờ việc đang làm (dựng video, đăng bài, Chrome đang mở) xong rồi mới làm."""
+    if not UPD.busy:
+        UPD.pending = "reload"
+        threading.Thread(target=UPD.run_now, args=("reload",), daemon=True).start()
+    return {"ok": True}
+
+
 @app.post("/api/system/shutdown")
 def api_shutdown():
     import os
@@ -806,8 +817,32 @@ def api_meta():
     return {"chi": [{"i": i, "name": CHI[i], "animal": ANIMAL[i], "emoji": EMOJI[i]} for i in range(12)]}
 
 
+@app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+def api_missing(rest: str):
+    raise HTTPException(404, "Chức năng này chưa có trong bản đang chạy. Hãy khởi động lại phần mềm "
+                             "(Cài đặt > Hệ thống) để chạy code mới.")
+
+
 app.mount("/assets", StaticFiles(directory=str(ROOT / "assets")), name="assets")
-app.mount("/", StaticFiles(directory=str(STATIC), html=True), name="static")
+
+# Giao diện được nạp vào bộ nhớ lúc khởi động: kéo code mới về thì giao diện vẫn khớp với
+# máy chủ đang chạy cho tới khi phần mềm tự khởi động lại.
+_MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
+         ".json": "application/json", ".woff2": "font/woff2"}
+STATIC_CACHE = {f.relative_to(STATIC).as_posix(): f.read_bytes() for f in STATIC.rglob("*") if f.is_file()}
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def static_files(path: str):
+    from fastapi.responses import Response
+    key = path.strip("/") or "index.html"
+    if key not in STATIC_CACHE:
+        key = "index.html" if "." not in key.rsplit("/", 1)[-1] else None
+    if key is None:
+        raise HTTPException(404, "Không tìm thấy")
+    return Response(STATIC_CACHE[key], media_type=_MIME.get(Path(key).suffix, "application/octet-stream"),
+                    headers={"Cache-Control": "no-cache"})
 
 
 @app.exception_handler(Exception)
@@ -823,6 +858,29 @@ def port_busy(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def replace_old_instance(url, port):
+    """Bấm AppTuVi.bat khi phần mềm đang chạy code cũ: tắt bản cũ để bản mới (code trên ổ đĩa) chạy thay."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url + "/api/status", timeout=8) as r:
+            st = json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return False
+    if st.get("build") == updater.code_fingerprint():
+        return False
+    print("Đang tắt bản AppTuVi cũ để chạy bản mới...")
+    try:
+        urllib.request.urlopen(urllib.request.Request(url + "/api/system/shutdown", data=b"", method="POST"), timeout=8)
+    except Exception:
+        pass
+    for _ in range(30):
+        if not port_busy(port):
+            time.sleep(1)
+            return True
+        time.sleep(1)
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--auto", action="store_true", help="bật chế độ tự động ngay khi mở")
@@ -836,6 +894,8 @@ def main():
             if not port_busy(a.port):
                 break
             time.sleep(1)
+    if port_busy(a.port) and replace_old_instance(url, a.port):
+        pass
     if port_busy(a.port):
         print("AppTuVi đang chạy rồi, mở trang quản trị:", url)
         if not a.no_browser:
@@ -845,6 +905,7 @@ def main():
     logging.getLogger().addHandler(JobLogHandler())
     core.migrate_user_config()
     UPD.started_sha = updater.head_sha()
+    UPD.started_fp = updater.code_fingerprint()
     threading.Thread(target=UPD.loop, daemon=True, name="updater").start()
     for noisy in ("uvicorn.access",):
         logging.getLogger(noisy).setLevel(logging.WARNING)

@@ -118,7 +118,8 @@ function renderChrome() {
   const np = st.scheduler.next_produce ? fmtWhen(st.scheduler.next_produce) : "";
   const up = st.update || {};
   $("#sideFoot").innerHTML = `<div class="lunar" id="sideLunar"></div><div>${on ? `Làm video lúc ${h(np)}` : "Chế độ tự động đang tắt"}</div>`
-    + (up.pending ? `<div style="color:var(--gold);margin-top:6px">Đang chờ rảnh để cập nhật...</div>`
+    + (up.pending === "reload" ? `<div style="color:var(--gold);margin-top:6px">Có code mới. Phần mềm sẽ tự khởi động lại khi làm xong việc đang dở.</div>`
+      : up.pending ? `<div style="color:var(--gold);margin-top:6px">Đang chờ rảnh để cập nhật...</div>`
       : up.behind ? `<a href="#/settings" data-to-update style="color:var(--gold);display:block;margin-top:6px">Có ${up.behind} bản cập nhật mới</a>` : "");
   if (S.today) $("#sideLunar").textContent = `${S.today.lunar_text}, ngày ${S.today.day_canchi}`;
   renderNav();
@@ -127,8 +128,9 @@ function renderChrome() {
 async function refreshStatus() {
   try {
     S.status = await api("/api/status");
-    if (S.version && S.status.version && S.version !== S.status.version) { location.reload(); return; }
-    S.version = S.version || S.status.version;
+    const build = S.status.build || S.status.version;
+    if (S.version && build && S.version !== build) { location.reload(); return; }
+    S.version = S.version || build;
     if (!S.today) S.today = await api("/api/schedule/today");
     renderChrome();
   } catch (e) { /* máy chủ đang bận */ }
@@ -784,6 +786,7 @@ async function pageSettings(v) {
       ${row("Cập nhật", "Lấy bản mới nhất trên GitHub. Cài đặt, tài khoản, video và phiên đăng nhập được giữ nguyên.", `<div id="updBox"></div>`)}
       ${row("Tự động cập nhật", "Vài giờ kiểm tra một lần. Có bản mới thì tự tải về và khởi động lại lúc phần mềm đang rảnh. Nếu bạn tự git pull, phần mềm cũng tự chạy code mới.", `<label class="switch"><input type="checkbox" id="xUpd" ${upd.settings.auto ? "checked" : ""}><span class="tr"></span><span>Bật</span></label>`)}
       ${row("Thư mục phần mềm", "Video, nhật ký và dữ liệu nằm trong thư mục này.", `<span class="small">${h(sys.root)}</span>`)}
+      ${row("Khởi động lại", "Chạy lại phần mềm với code mới nhất trong thư mục. Nếu đang làm video, đang đăng hoặc đang mở Chrome, phần mềm chờ xong việc rồi mới khởi động lại.", `<button class="btn" id="xRe">${ic("refresh")}Khởi động lại</button>`)}
       ${row("Tắt phần mềm", "Ngừng mọi việc đang chạy, kể cả chế độ tự động. Mở lại bằng file AppTuVi.bat.", `<button class="btn danger" id="xOff">${ic("power")}Tắt phần mềm</button>`)}
     </section>
     <div class="savebar" id="saveBar" hidden><span>Bạn có thay đổi chưa lưu.</span><div class="right"><button class="btn" id="sUndo">Hoàn tác</button><button class="btn primary" id="sSave">Lưu cài đặt</button></div></div>
@@ -819,6 +822,15 @@ async function pageSettings(v) {
   };
   drawUpd(upd.state || {});
   $("#xUpd").onchange = async (e) => { await api("/api/update/settings", { method: "PUT", body: { auto: e.target.checked } }); toast(e.target.checked ? "Đã bật tự động cập nhật" : "Đã tắt tự động cập nhật"); };
+  $("#xRe").onclick = async () => {
+    try { await api("/api/system/restart", { method: "POST" }); } catch (e) { return toast(e.message, "err"); }
+    modal(`<div class="spinner"></div><h2>Đang khởi động lại</h2><p>Nếu phần mềm đang làm dở việc gì, nó sẽ làm xong rồi mới khởi động lại. Trang sẽ tự tải lại khi xong.</p>`);
+    let down = false; const t0 = Date.now();
+    const iv = setInterval(async () => {
+      try { await fetch("/api/status", { cache: "no-store" }).then((r) => { if (!r.ok) throw 0; }); if (down || Date.now() - t0 > 900000) { clearInterval(iv); location.reload(); } }
+      catch (_) { down = true; }
+    }, 2000);
+  };
   $("#xOff").onclick = async () => {
     if (!await confirmBox("Tắt phần mềm?", "Chế độ tự động và mọi việc đang làm sẽ dừng. Mở lại bằng file AppTuVi.bat.", "Tắt phần mềm", true)) return;
     await api("/api/system/shutdown", { method: "POST" });

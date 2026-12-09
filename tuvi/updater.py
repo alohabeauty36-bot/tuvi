@@ -52,6 +52,25 @@ def head_sha():
         return None
 
 
+def code_fingerprint():
+    """Dấu vân tay của code trên ổ đĩa (đường dẫn + thời gian sửa + dung lượng file).
+    Đổi khi code mới về bằng bất kỳ cách nào: git pull, GitHub Desktop, chép đè file zip..."""
+    import hashlib
+    h = hashlib.sha1()
+    files = [ROOT / "requirements.txt", ROOT / "config.yaml", ROOT / "AppTuVi.bat"]
+    for sub in ("tuvi",):
+        for f in (ROOT / sub).rglob("*"):
+            if f.is_file() and "__pycache__" not in f.parts and f.suffix in (".py", ".html", ".js", ".css"):
+                files.append(f)
+    for f in sorted(files):
+        try:
+            st = f.stat()
+            h.update(f"{f.relative_to(ROOT).as_posix()}|{int(st.st_mtime)}|{st.st_size}\n".encode())
+        except OSError:
+            pass
+    return h.hexdigest()[:12]
+
+
 def current_version():
     if use_git():
         code, out, _ = _git("log", "-1", "--format=%H%n%h%n%cI%n%s", timeout=20)
