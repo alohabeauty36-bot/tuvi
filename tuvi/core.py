@@ -1,0 +1,406 @@
+"""Lõi điều khiển dùng chung cho dòng lệnh (run.py) và trang quản trị (tuvi/web)."""
+import datetime as dt
+import json
+import logging
+import sys
+import threading
+import time
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+
+from . import accounts as accounts_mod, llm, scriptgen, store as store_mod, trends  # noqa: E402
+from .knowledge import CHI  # noqa: E402
+
+log = logging.getLogger("apptuvi")
+RENDER_LOCK = threading.RLock()   # mỗi lúc chỉ dựng 1 video (đỡ quá tải CPU)
+BROWSER_LOCK = threading.RLock()  # mỗi lúc chỉ mở 1 Chrome
+PRODUCE_LOCK = threading.Lock()   # không chạy 2 lô làm video cùng lúc
+
+
+def setup_logging():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    (ROOT / "logs").mkdir(exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    if getattr(root, "_apptuvi", False):
+        return
+    root._apptuvi = True
+    fh = logging.FileHandler(ROOT / "logs" / "apptuvi.log", encoding="utf-8")
+    fh.setFormatter(fmt)
+    sh = logging.StreamHandler(sys.stdout)
+    sh.setFormatter(fmt)
+    root.addHandler(fh)
+    root.addHandler(sh)
+
+
+def _secrets_path():
+    return ROOT / "data" / "secrets.json"
+
+
+def load_cfg():
+    with open(ROOT / "config.yaml", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    try:  # API key cất riêng trong data/ (không đưa lên Git)
+        sec = json.loads(_secrets_path().read_text(encoding="utf-8"))
+        if sec.get("llm_api_key"):
+            cfg.setdefault("llm", {})["api_key"] = sec["llm_api_key"]
+    except Exception:
+        pass
+    return cfg
+
+
+def get_store(cfg):
+    return store_mod.Store(ROOT / cfg.get("database", "data/apptuvi.db"))
+
+
+_tts = None
+_tts_cfg = None
+_tts_lock = threading.Lock()
+
+
+def get_tts(cfg):
+    """Nạp VieNeu-TTS 1 lần; nạp lại nếu phần cài đặt giọng đọc thay đổi."""
+    global _tts, _tts_cfg
+    want = {k: (cfg.get("tts", {}) or {}).get(k) for k in ("engine", "mode", "ref_audio")}
+    with _tts_lock:
+        if _tts is None or want != _tts_cfg:
+            from .audio import TTS
+            log.info("Đang nạp VieNeu-TTS (lần đầu sẽ tải model, hơi lâu)...")
+            _tts = TTS(cfg.get("tts", {}))
+            _tts_cfg = want
+        return _tts
+
+
+def vcfg(cfg, acc=None):
+    v = dict(cfg.get("video", {}))
+    if not v.get("workers"):
+        v["workers"] = None
+    if acc and acc.get("style"):
+        v["style"] = acc["style"]
+    return v
+
+
+def get_accounts(cfg):
+    return accounts_mod.load(ROOT, cfg)
+
+
+def build_and_render(cfg, script, out_dir, trend_note="", acc=None):
+    with RENDER_LOCK:
+        return _build_and_render(cfg, script, out_dir, trend_note, acc)
+
+
+def _build_and_render(cfg, script, out_dir, trend_note="", acc=None):
+    from .composer import make_video
+    script = llm.polish(script, cfg.get("llm", {}), trend_note)
+    out = Path(out_dir) / f"{script['key']}.mp4"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    channel = (acc or {}).get("channel_name", cfg.get("channel_name", ""))
+    voice = (acc or {}).get("voice") or None
+    path, dur = make_video(script, get_tts(cfg), out, vcfg(cfg, acc), channel=channel, voice=voice)
+    return script, path, dur
+
+
+# ------------------------------------------------------------------ sản xuất hằng ngày
+def account_jobs(acc, day, report, used_chi, st):
+    """Danh sách video cần làm cho 1 tài khoản: (script, not_before, expires, priority)."""
+    name = acc["name"]
+    d0 = dt.datetime.combine(day, dt.time(0, 0))
+    jobs = []
+
+    def tag(sc):
+        sc["key"] = f"{name}-{sc['key']}"
+        return sc
+
+    if "ngay_homnay" in acc["content"]:
+        jobs.append((tag(scriptgen.build_day_script(day, "HÔM NAY", salt=name)), d0, d0.replace(hour=15), 1))
+    if "ngay_mai" in acc["content"]:
+        jobs.append((tag(scriptgen.build_day_script(day + dt.timedelta(days=1), "NGÀY MAI", salt=name)),
+                     d0.replace(hour=17), d0.replace(hour=23, minute=59), 2))
+    n = int(acc.get("tuoi_count", 0)) if "tuoi" in acc["content"] else 0
+    if n:
+        y, m = (day.year, day.month) if day.day <= 20 else ((day.year + (day.month == 12)), day.month % 12 + 1)
+        picked = []
+        ranked = trends.pick_chi(report, 12, day=day)
+        # ưu tiên con giáp chưa tài khoản nào làm hôm nay
+        for c in [c for c in ranked if c not in used_chi] + [c for c in ranked if c in used_chi]:
+            sc = tag(scriptgen.build_month_script(c, y, m, salt=name))
+            if not st.has_key(sc["key"]):
+                picked.append(sc)
+                used_chi.add(c)
+            if len(picked) >= n:
+                break
+        if len(picked) < n:
+            log.info("[%s] Đã làm đủ 12 con giáp cho tháng %d/%d, hôm nay chỉ làm thêm %d video tuổi.",
+                     name, m, y, len(picked))
+        for sc in picked:
+            jobs.append((sc, d0, d0 + dt.timedelta(days=2, hours=23, minutes=59), 3))
+    return jobs
+
+
+def produce(cfg, st, day=None, force=False, only=None):
+    with PRODUCE_LOCK:
+        return _produce(cfg, st, day, force, only)
+
+
+def _produce(cfg, st, day=None, force=False, only=None):
+    day = day or dt.date.today()
+    accs = [a for a in get_accounts(cfg) if a["enabled"] and (only is None or a["name"] == only)]
+    todo = [a for a in accs if force or not st.produced(f"{day.isoformat()}|{a['name']}")]
+    if not todo:
+        log.info("Hôm nay đã làm video cho tất cả tài khoản rồi.")
+        return
+    report = {}
+    if cfg.get("trends", {}).get("enabled", True):
+        log.info("Đang tìm chủ đề tử vi hot...")
+        report = trends.gather(cfg["trends"].get("queries", ["tử vi"]))
+        log.info("Con giáp được nhắc nhiều: %s", [(CHI[c], n) for c, n in report.get("chi_rank", [])[:6]])
+    trend_note = "; ".join(report.get("titles", [])[:8])
+    used_chi = set()
+    for acc in todo:
+        out_dir = ROOT / cfg.get("output_dir", "output") / day.isoformat() / acc["name"]
+        for script, nb, exp, pr in account_jobs(acc, day, report, used_chi, st):
+            if st.has_key(script["key"]) and not force:
+                log.info("[%s] Bỏ qua (đã có): %s", acc["name"], script["title"])
+                continue
+            try:
+                log.info("=== [%s] Làm video: %s", acc["name"], script["title"])
+                script, path, dur = build_and_render(cfg, script, out_dir, trend_note, acc)
+                st.add_video(script, path, dur, nb, exp, pr, account=acc["name"])
+            except Exception:
+                log.exception("[%s] Lỗi khi làm video %s", acc["name"], script["title"])
+        st.mark_produced(f"{day.isoformat()}|{acc['name']}",
+                         {"chi_rank": report.get("chi_rank"), "titles": report.get("titles", [])[:30]})
+
+
+# ------------------------------------------------------------------ trạng thái (data/state.json)
+_state_lock = threading.Lock()
+
+
+def state_path():
+    return ROOT / "data" / "state.json"
+
+
+def load_state():
+    try:
+        return json.loads(state_path().read_text(encoding="utf-8"))
+    except Exception:
+        return {"autorun": False, "accounts": {}}
+
+
+def update_state(fn):
+    with _state_lock:
+        st = load_state()
+        fn(st)
+        state_path().parent.mkdir(parents=True, exist_ok=True)
+        state_path().write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+        return st
+
+
+def set_account_state(name, **kw):
+    def f(st):
+        st.setdefault("accounts", {}).setdefault(name, {}).update(kw)
+    return update_state(f)
+
+
+def account_state(name):
+    return load_state().get("accounts", {}).get(name, {})
+
+
+def is_logged_in(acc):
+    s = account_state(acc["name"]).get("login")
+    if s in ("ok", "expired"):
+        return s == "ok"
+    return accounts_mod.logged_in(acc)
+
+
+# ------------------------------------------------------------------ cấu hình (đọc/ghi từ trang quản trị)
+def save_cfg(cfg):
+    import copy
+    cfg = copy.deepcopy(cfg)
+    key = (cfg.get("llm", {}) or {}).pop("api_key", "") or ""
+    cfg.setdefault("llm", {})["api_key"] = ""
+    _secrets_path().parent.mkdir(parents=True, exist_ok=True)
+    try:
+        sec = json.loads(_secrets_path().read_text(encoding="utf-8"))
+    except Exception:
+        sec = {}
+    sec["llm_api_key"] = key
+    _secrets_path().write_text(json.dumps(sec), encoding="utf-8")
+    txt = "# Cấu hình chung của AppTuVi. Nên sửa trong trang quản trị (Cài đặt).\n" + \
+          yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False, default_flow_style=False)
+    (ROOT / "config.yaml").write_text(txt, encoding="utf-8")
+
+
+ACCOUNT_KEYS = ["name", "enabled", "channel_name", "proxy", "golden_hours", "content", "tuoi_count", "voice",
+                "style", "mode"]
+
+
+def load_accounts_raw():
+    p = ROOT / "accounts.yaml"
+    if not p.exists():
+        return []
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    return data.get("accounts") or []
+
+
+def save_accounts_raw(items):
+    clean = []
+    for a in items:
+        clean.append({k: a[k] for k in ACCOUNT_KEYS if k in a})
+    txt = "# Danh sách tài khoản TikTok. Nên sửa trong trang quản trị (Tài khoản).\n" + \
+          yaml.safe_dump({"accounts": clean}, allow_unicode=True, sort_keys=False, default_flow_style=None)
+    (ROOT / "accounts.yaml").write_text(txt, encoding="utf-8")
+
+
+def voice_presets(mode="v3turbo"):
+    """Danh sách giọng có sẵn của VieNeu (đọc từ gói cài đặt, không cần nạp model)."""
+    try:
+        import importlib.resources as ir
+        f = ir.files("vieneu") / "assets" / ("voices_v3_nano.json" if mode == "v3nano" else "voices_v3_turbo.json")
+        data = json.loads(f.read_text(encoding="utf-8"))
+        return [{"id": k, "gender": v.get("gender", ""), "desc": v.get("description", "")}
+                for k, v in data.get("presets", {}).items()]
+    except Exception:
+        names = [("Thiền Tâm Đức", "male", "Nam · Bắc · kể chuyện"), ("Thiện Minh", "male", "Nam · Bắc · kể chuyện"),
+                 ("Thanh Bình", "male", "Nam · Bắc · kể chuyện"), ("Thái Sơn", "male", "Nam · Nam · kể chuyện"),
+                 ("Ngọc Linh", "female", "Nữ · Bắc · kể chuyện"), ("Thục Đoan", "female", "Nữ · Nam · kể chuyện"),
+                 ("Mai Anh", "female", "Nữ · Bắc · tin tức"), ("Minh Đức", "male", "Nam · Bắc · tin tức")]
+        return [{"id": n, "gender": g, "desc": d} for n, g, d in names]
+
+
+# ------------------------------------------------------------------ đăng
+def post_row(cfg, st, row, acc):
+    from . import tiktok
+    if not Path(row["path"]).exists():
+        st.mark(row["id"], "failed", "Không thấy file video")
+        return False
+    with BROWSER_LOCK:
+        st.mark(row["id"], "posting")
+        ok, msg = tiktok.upload(row["path"], row["caption"], json.loads(row["hashtags"] or "[]"), acc["profile_dir"],
+                                headless=acc.get("headless", False), mode=acc.get("mode", "post"),
+                                ai_label=acc.get("ai_label", True), shots_dir=ROOT / "logs", proxy=acc["proxy_cfg"])
+    if ok:
+        st.mark(row["id"], "posted")
+        set_account_state(acc["name"], login="ok", last_post=dt.datetime.now().isoformat(timespec="seconds"))
+        log.info("[%s] ĐÃ ĐĂNG: %s", acc["name"], row["title"])
+    else:
+        if "Chưa đăng nhập" in (msg or ""):
+            set_account_state(acc["name"], login="expired")
+        fresh = st.get(row["id"])
+        st.mark(row["id"], "failed" if fresh["attempts"] >= 1 else "ready", msg)
+    return ok
+
+
+def tick(cfg, st, now=None):
+    """Một nhịp của chế độ tự động: làm video khi tới giờ, đăng video khi tới giờ vàng."""
+    sch = cfg.get("schedule", {})
+    produce_at = dt.time.fromisoformat(sch.get("produce_at", "04:30"))
+    window = dt.timedelta(minutes=int(sch.get("window_minutes", 45)))
+    now = now or dt.datetime.now()
+    today = now.date()
+    dkey = today.isoformat()
+    accs = [a for a in get_accounts(cfg) if a["enabled"]]
+    if now.time() >= produce_at:
+        produce(cfg, st, today)
+    tik_on = cfg.get("tiktok", {}).get("enabled", True)
+    for acc in accs:
+        for h in acc["golden_hours"]:
+            slot = dt.datetime.combine(today, dt.time.fromisoformat(h))
+            if st.slot_done(dkey, h, acc["name"]):
+                continue
+            now = dt.datetime.now()
+            if now > slot + window:
+                st.mark_slot(dkey, h, "missed", account=acc["name"])
+            elif now >= slot:
+                row = st.next_ready(now, acc["name"])
+                if not row:
+                    st.mark_slot(dkey, h, "empty", note="Không có video sẵn sàng", account=acc["name"])
+                    log.info("[%s] Giờ vàng %s: không có video sẵn sàng", acc["name"], h)
+                elif not tik_on:
+                    st.mark_slot(dkey, h, "skipped", row["id"], "Đang tắt đăng TikTok", account=acc["name"])
+                else:
+                    log.info("[%s] Giờ vàng %s: đăng '%s'", acc["name"], h, row["title"])
+                    ok = post_row(cfg, st, row, acc)
+                    st.mark_slot(dkey, h, "posted" if ok else "failed", row["id"], account=acc["name"])
+                    time.sleep(5)
+
+
+def serve(cfg, st):
+    accs = [a for a in get_accounts(cfg) if a["enabled"]]
+    log.info("Chạy tự động %d tài khoản. Nhấn Ctrl+C để dừng.", len(accs))
+    for a in accs:
+        log.info("  [%s] đăng lúc %s%s%s", a["name"], ", ".join(a["golden_hours"]),
+                 " · có proxy" if a["proxy_cfg"] else "", "" if is_logged_in(a) else "  (CHƯA ĐĂNG NHẬP!)")
+    while True:
+        try:
+            tick(load_cfg(), st)
+        except KeyboardInterrupt:
+            raise
+        except Exception:
+            log.exception("Lỗi vòng lặp")
+        time.sleep(30)
+
+
+# ------------------------------------------------------------------ đăng nhập, proxy
+def login_account(acc, cancel=None):
+    """Mở Chrome của tài khoản, chờ người dùng đăng nhập xong thì tự đóng. Trả về True nếu thành công."""
+    from . import tiktok
+    with BROWSER_LOCK:
+        ok = tiktok.login_wait(acc["profile_dir"], proxy=acc["proxy_cfg"], name=acc["name"], cancel=cancel)
+    set_account_state(acc["name"], login="ok" if ok else account_state(acc["name"]).get("login"),
+                      login_checked=dt.datetime.now().isoformat(timespec="seconds"))
+    return ok
+
+
+def do_login(cfg, account=None, missing=False):
+    accs = get_accounts(cfg)
+    if missing:
+        targets = [a for a in accs if a["enabled"] and not is_logged_in(a)]
+        if not targets:
+            print("Tất cả tài khoản đều đã đăng nhập.")
+    elif account:
+        targets = [accounts_mod.find(accs, account)]
+    else:
+        print("\nChọn tài khoản cần đăng nhập:")
+        for i, a in enumerate(accs, 1):
+            print(f"  {i}. {a['name']:<14} {'đã đăng nhập' if is_logged_in(a) else 'CHƯA đăng nhập'}")
+        k = input("Nhập số: ").strip()
+        if not k.isdigit() or not 1 <= int(k) <= len(accs):
+            return
+        targets = [accs[int(k) - 1]]
+    for a in targets:
+        print(f"\n===== Đăng nhập tài khoản: {a['name']} – đăng nhập trên cửa sổ Chrome vừa mở =====")
+        print("Đã lưu đăng nhập." if login_account(a) else "Chưa đăng nhập được.")
+
+
+def check_proxy(acc, save=True):
+    import requests
+    px = accounts_mod.proxy_for_requests(acc["proxy_cfg"])
+    res = {"proxy": bool(px), "checked": dt.datetime.now().isoformat(timespec="seconds")}
+    try:
+        try:
+            j = requests.get("https://ipinfo.io/json", proxies=px, timeout=15).json()
+            res.update(ok=True, ip=j.get("ip"), country=j.get("country", ""), city=j.get("city", ""), org=j.get("org", ""))
+        except Exception:
+            ip = requests.get("https://api.ipify.org?format=json", proxies=px, timeout=15).json()["ip"]
+            res.update(ok=True, ip=ip, country="", city="", org="")
+    except Exception as e:
+        res.update(ok=False, error=str(e)[:200])
+    if save:
+        set_account_state(acc["name"], proxy_check=res)
+    return res
+
+
+def proxy_test(cfg):
+    for a in get_accounts(cfg):
+        r = check_proxy(a)
+        where = f"{r.get('city', '')} {r.get('country', '')}".strip()
+        print(f"  {a['name']:<14} {'proxy' if r['proxy'] else 'không proxy'}  ->  "
+              + (f"IP {r['ip']} {where}  OK" if r["ok"] else f"LỖI: {r['error']}"))

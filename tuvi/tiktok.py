@@ -91,18 +91,45 @@ def _click_button_text(page, texts):
     return False
 
 
-def login(profile_dir, proxy=None, name=""):
+def _has_session(ctx):
+    try:
+        return any(c["name"] == "sessionid" and c.get("value") for c in ctx.cookies("https://www.tiktok.com"))
+    except Exception:
+        return False
+
+
+def login_wait(profile_dir, proxy=None, name="", cancel=None, timeout_s=900):
+    """Mở Chrome tới trang đăng nhập TikTok, tự nhận ra khi đã đăng nhập xong rồi đóng lại."""
     pw, ctx, page = _open(profile_dir, headless=False, proxy=proxy)
     try:
-        page.goto(LOGIN_URL)
-        print(f"\n>>> Cửa sổ Chrome của tài khoản [{name}] đã mở. Hãy đăng nhập ĐÚNG tài khoản TikTok này"
-              " (QR/điện thoại/email) như bình thường.")
-        input(">>> Đăng nhập xong thì quay lại đây và nhấn Enter... ")
-        ok = is_logged_in(page)
-        print("Đăng nhập OK, phiên đã được lưu." if ok else "Chưa thấy đăng nhập thành công, hãy thử lại.")
-        return ok
+        if _has_session(ctx):
+            page.goto(UPLOAD_URL, wait_until="domcontentloaded")
+            _sleep(2, 3)
+            if "login" not in page.url:
+                log.info("[%s] Tài khoản đã đăng nhập sẵn.", name)
+                return True
+        page.goto(LOGIN_URL, wait_until="domcontentloaded")
+        log.info("[%s] Đang chờ bạn đăng nhập TikTok trên cửa sổ Chrome vừa mở...", name)
+        t0 = time.time()
+        while time.time() - t0 < timeout_s:
+            if cancel is not None and cancel.is_set():
+                log.info("[%s] Đã hủy đăng nhập.", name)
+                return False
+            if not ctx.pages:
+                log.info("[%s] Cửa sổ Chrome đã bị đóng trước khi đăng nhập xong.", name)
+                return False
+            if _has_session(ctx):
+                log.info("[%s] Đăng nhập thành công, đang lưu phiên...", name)
+                time.sleep(4)
+                return True
+            time.sleep(2)
+        log.info("[%s] Hết thời gian chờ đăng nhập.", name)
+        return False
     finally:
-        _close(pw, ctx)
+        try:
+            _close(pw, ctx)
+        except Exception:
+            pass
 
 
 def is_logged_in(page):

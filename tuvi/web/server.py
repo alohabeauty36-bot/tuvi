@@ -1,0 +1,699 @@
+"""Trang quản trị AppTuVi: http://127.0.0.1:8686 (chỉ truy cập được trên chính máy này)."""
+import argparse
+import collections
+import datetime as dt
+import json
+import logging
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import uuid
+import webbrowser
+from pathlib import Path
+
+from fastapi import Body, FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .. import accounts as accounts_mod, core, scriptgen, trends
+from ..knowledge import ANIMAL, CHI, EMOJI, HOURS, day_info, lunar_month_name
+from ..scriptgen import lunar_day_word
+
+ROOT = core.ROOT
+STATIC = Path(__file__).resolve().parent / "static"
+PORT = 8686
+log = logging.getLogger("apptuvi.web")
+
+app = FastAPI(title="AppTuVi", docs_url=None, redoc_url=None)
+
+
+# ------------------------------------------------------------------ việc chạy nền
+_local = threading.local()
+
+
+class Job:
+    def __init__(self, kind, title):
+        self.id = uuid.uuid4().hex[:10]
+        self.kind, self.title = kind, title
+        self.status = "running"
+        self.lines = collections.deque(maxlen=200)
+        self.started = time.time()
+        self.finished = None
+        self.result = None
+        self.error = None
+        self.cancel = threading.Event()
+
+    def to_dict(self, lines=8):
+        return {"id": self.id, "kind": self.kind, "title": self.title, "status": self.status,
+                "lines": list(self.lines)[-lines:], "started": self.started, "finished": self.finished,
+                "result": self.result, "error": self.error}
+
+
+JOBS = collections.OrderedDict()
+_jobs_lock = threading.Lock()
+
+
+class JobLogHandler(logging.Handler):
+    def emit(self, record):
+        job = getattr(_local, "job", None)
+        if job is not None:
+            try:
+                job.lines.append(record.getMessage())
+            except Exception:
+                pass
+
+
+def start_job(kind, title, fn, *args, **kw):
+    job = Job(kind, title)
+    with _jobs_lock:
+        JOBS[job.id] = job
+        while len(JOBS) > 40:
+            JOBS.popitem(last=False)
+
+    def run():
+        _local.job = job
+        try:
+            job.result = fn(job, *args, **kw)
+            job.status = "done"
+        except Exception as e:
+            job.status = "error"
+            job.error = str(e) or e.__class__.__name__
+            job.lines.append("Lỗi: " + job.error)
+            log.error("Việc '%s' lỗi: %s\n%s", title, e, traceback.format_exc())
+        finally:
+            job.finished = time.time()
+            _local.job = None
+
+    threading.Thread(target=run, daemon=True, name=f"job-{job.id}").start()
+    return job
+
+
+# ------------------------------------------------------------------ chế độ tự động
+class Scheduler:
+    def __init__(self):
+        self.thread = None
+        self.stop_ev = threading.Event()
+        self.started_at = None
+        self.last_tick = None
+        self.last_error = None
+
+    @property
+    def running(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    def start(self):
+        if self.running:
+            return
+        self.stop_ev.clear()
+        self.started_at = time.time()
+        self.thread = threading.Thread(target=self._loop, daemon=True, name="scheduler")
+        self.thread.start()
+        core.update_state(lambda s: s.update(autorun=True))
+        log.info("Đã BẬT chế độ tự động.")
+
+    def stop(self):
+        self.stop_ev.set()
+        core.update_state(lambda s: s.update(autorun=False))
+        log.info("Đã TẮT chế độ tự động (việc đang làm dở sẽ chạy nốt).")
+
+    def _loop(self):
+        st = None
+        while not self.stop_ev.is_set():
+            try:
+                cfg = core.load_cfg()
+                st = st or core.get_store(cfg)
+                core.tick(cfg, st)
+                self.last_tick = time.time()
+                self.last_error = None
+            except Exception as e:
+                self.last_error = str(e)
+                log.exception("Lỗi ở chế độ tự động")
+            self.stop_ev.wait(30)
+
+
+SCHED = Scheduler()
+
+
+# ------------------------------------------------------------------ tiện ích
+def cfg():
+    return core.load_cfg()
+
+
+_tl = threading.local()
+
+
+def store():
+    """Mỗi luồng giữ 1 kết nối SQLite riêng."""
+    if getattr(_tl, "store", None) is None:
+        _tl.store = core.get_store(cfg())
+    return _tl.store
+
+
+def row_dict(r):
+    d = dict(r)
+    try:
+        d["hashtags"] = json.loads(d.get("hashtags") or "[]")
+    except Exception:
+        d["hashtags"] = []
+    d["exists"] = bool(d.get("path")) and Path(d["path"]).exists()
+    return d
+
+
+def account_public(a, c=None):
+    s = core.account_state(a["name"])
+    return {
+        "name": a["name"], "enabled": a["enabled"], "channel_name": a.get("channel_name", ""),
+        "proxy": a.get("proxy", ""), "has_proxy": bool(a["proxy_cfg"]),
+        "proxy_server": a["proxy_cfg"]["server"] if a["proxy_cfg"] else "",
+        "golden_hours": a["golden_hours"], "content": a["content"], "tuoi_count": a.get("tuoi_count", 0),
+        "voice": a.get("voice", ""), "style": a.get("style", "thay"), "mode": a.get("mode", "post"),
+        "logged_in": core.is_logged_in(a), "login_state": s.get("login"), "last_post": s.get("last_post"),
+        "proxy_check": s.get("proxy_check"),
+    }
+
+
+# ------------------------------------------------------------------ API: tổng quan
+@app.get("/api/status")
+def api_status():
+    c = cfg()
+    st = store()
+    today = dt.date.today().isoformat()
+    q = lambda sql, *a: st.db.execute(sql, a).fetchone()[0]  # noqa: E731
+    try:
+        accs = core.get_accounts(c)
+        acc_err = None
+    except Exception as e:
+        accs, acc_err = [], str(e)
+    sch = c.get("schedule", {})
+    produce_at = sch.get("produce_at", "04:30")
+    now = dt.datetime.now()
+    nxt = dt.datetime.combine(now.date(), dt.time.fromisoformat(produce_at))
+    if now >= nxt:
+        done = all(st.produced(f"{today}|{a['name']}") for a in accs if a["enabled"])
+        nxt = nxt + dt.timedelta(days=1) if done else now.replace(second=0, microsecond=0)
+    return {
+        "scheduler": {"running": SCHED.running, "started_at": SCHED.started_at, "last_tick": SCHED.last_tick,
+                      "error": SCHED.last_error, "next_produce": nxt.isoformat(timespec="minutes")},
+        "counts": {
+            "made_today": q("SELECT COUNT(*) FROM videos WHERE substr(created_at,1,10)=?", today),
+            "posted_today": q("SELECT COUNT(*) FROM videos WHERE status='posted' AND substr(posted_at,1,10)=?", today),
+            "ready": q("SELECT COUNT(*) FROM videos WHERE status='ready'"),
+            "failed": q("SELECT COUNT(*) FROM videos WHERE status='failed'"),
+        },
+        "accounts": [account_public(a) for a in accs],
+        "accounts_error": acc_err,
+        "tiktok_enabled": c.get("tiktok", {}).get("enabled", True),
+        "time": now.isoformat(timespec="seconds"),
+        "first_run": not (ROOT / "accounts.yaml").exists(),
+    }
+
+
+@app.post("/api/scheduler/{action}")
+def api_scheduler(action: str):
+    if action == "start":
+        SCHED.start()
+    elif action == "stop":
+        SCHED.stop()
+    else:
+        raise HTTPException(404)
+    return {"running": SCHED.running if action == "start" else False}
+
+
+@app.get("/api/schedule/today")
+def api_schedule_today():
+    c = cfg()
+    st = store()
+    now = dt.datetime.now()
+    today = now.date()
+    info = day_info(today)
+    window = int(c.get("schedule", {}).get("window_minutes", 45))
+    lanes = []
+    try:
+        accs = core.get_accounts(c)
+    except Exception:
+        accs = []
+    for a in accs:
+        slots = []
+        for h in a["golden_hours"]:
+            r = st.db.execute("SELECT s.status, s.video_id, s.note, v.title FROM slots s LEFT JOIN videos v "
+                              "ON v.id = s.video_id WHERE s.day=? AND s.time=? AND s.account=?",
+                              (today.isoformat(), h, a["name"])).fetchone()
+            if r:
+                slots.append({"time": h, "status": r["status"], "video_id": r["video_id"], "title": r["title"],
+                              "note": r["note"]})
+            else:
+                t = dt.datetime.combine(today, dt.time.fromisoformat(h))
+                up = st.next_ready(max(now, t), a["name"]) if a["enabled"] else None
+                status = "planned" if t > now else ("due" if now <= t + dt.timedelta(minutes=window) else "missed")
+                slots.append({"time": h, "status": status if a["enabled"] else "off",
+                              "video_id": up["id"] if up else None, "title": up["title"] if up else None})
+        lanes.append({"account": a["name"], "enabled": a["enabled"], "slots": slots})
+    return {
+        "date": today.isoformat(), "weekday": info["weekday"], "lunar": info["lunar_str"],
+        "lunar_text": f"{lunar_day_word(info['lunar'][0])} {lunar_month_name(info['lunar'][1])}"
+                      + (" nhuận" if info["lunar"][3] else "") + f" ({info['month_canchi']})",
+        "day_canchi": info["day_canchi"], "month_canchi": info["month_canchi"], "year_canchi": info["year_canchi"],
+        "hoang_dao": info["hoang_dao"], "chi": CHI, "hours": HOURS,
+        "produce_at": c.get("schedule", {}).get("produce_at", "04:30"), "lanes": lanes,
+        "now": now.isoformat(timespec="seconds"),
+    }
+
+
+# ------------------------------------------------------------------ API: tài khoản
+@app.get("/api/accounts")
+def api_accounts():
+    c = cfg()
+    return {"accounts": [account_public(a) for a in core.get_accounts(c)],
+            "voices": core.voice_presets((c.get("tts", {}) or {}).get("mode", "v3turbo")),
+            "defaults": {"golden_hours": c.get("schedule", {}).get("golden_hours", [])}}
+
+
+def _validate_account(a):
+    import re
+    name = str(a.get("name", "")).strip()
+    if not re.match(r"^[A-Za-z0-9_\-]{2,24}$", name):
+        raise HTTPException(400, "Tên tài khoản chỉ gồm chữ không dấu, số, _ hoặc - (2–24 ký tự).")
+    try:
+        accounts_mod.parse_proxy(a.get("proxy"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    hours = []
+    for h in a.get("golden_hours") or []:
+        try:
+            hours.append(dt.time.fromisoformat(str(h).strip()).strftime("%H:%M"))
+        except ValueError:
+            raise HTTPException(400, f"Giờ đăng không hợp lệ: {h} (đúng dạng 19:30)")
+    content = [x for x in a.get("content") or [] if x in accounts_mod.CONTENT_TYPES]
+    if not content:
+        raise HTTPException(400, "Chọn ít nhất 1 loại nội dung.")
+    return {"name": name, "enabled": bool(a.get("enabled", True)), "channel_name": str(a.get("channel_name", "")),
+            "proxy": str(a.get("proxy") or "").strip(), "golden_hours": sorted(set(hours)), "content": content,
+            "tuoi_count": max(0, min(6, int(a.get("tuoi_count") or 0))), "voice": str(a.get("voice") or ""),
+            "style": a.get("style") if a.get("style") in ("thay", "cosmic") else "thay",
+            "mode": a.get("mode") if a.get("mode") in ("post", "draft") else "draft"}
+
+
+@app.post("/api/accounts")
+def api_account_create(a: dict = Body(...)):
+    new = _validate_account(a)
+    items = core.load_accounts_raw()
+    if any(x.get("name") == new["name"] for x in items):
+        raise HTTPException(400, f"Đã có tài khoản tên {new['name']}.")
+    items.append(new)
+    core.save_accounts_raw(items)
+    return {"ok": True}
+
+
+@app.put("/api/accounts/{name}")
+def api_account_update(name: str, a: dict = Body(...)):
+    a["name"] = name
+    new = _validate_account(a)
+    items = core.load_accounts_raw()
+    for i, x in enumerate(items):
+        if x.get("name") == name:
+            items[i] = new
+            break
+    else:
+        raise HTTPException(404, "Không thấy tài khoản")
+    core.save_accounts_raw(items)
+    return {"ok": True}
+
+
+@app.delete("/api/accounts/{name}")
+def api_account_delete(name: str, remove_profile: bool = False):
+    items = [x for x in core.load_accounts_raw() if x.get("name") != name]
+    core.save_accounts_raw(items)
+    if remove_profile:
+        shutil.rmtree(ROOT / "chrome_profiles" / name, ignore_errors=True)
+        core.update_state(lambda s: s.get("accounts", {}).pop(name, None))
+    return {"ok": True}
+
+
+@app.post("/api/accounts/{name}/login")
+def api_account_login(name: str):
+    acc = accounts_mod.find(core.get_accounts(cfg()), name)
+    job = start_job("login", f"Đăng nhập {name}", lambda job: core.login_account(acc, job.cancel))
+    return job.to_dict()
+
+
+@app.post("/api/accounts/{name}/logout")
+def api_account_logout(name: str):
+    shutil.rmtree(ROOT / "chrome_profiles" / name, ignore_errors=True)
+    core.set_account_state(name, login="expired")
+    return {"ok": True}
+
+
+@app.post("/api/accounts/{name}/proxy-test")
+def api_account_proxy(name: str):
+    acc = accounts_mod.find(core.get_accounts(cfg()), name)
+    return core.check_proxy(acc)
+
+
+@app.post("/api/proxy-test")
+def api_proxy_test(p: dict = Body(...)):
+    """Kiểm tra một proxy vừa nhập (chưa cần lưu tài khoản)."""
+    try:
+        pc = accounts_mod.parse_proxy(p.get("proxy"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return core.check_proxy({"name": "_thu_", "proxy_cfg": pc}, save=False)
+
+
+# ------------------------------------------------------------------ API: video
+@app.get("/api/videos")
+def api_videos(status: str = "", account: str = "", limit: int = 200):
+    st = store()
+    sql, args = "SELECT * FROM videos WHERE 1=1", []
+    if status:
+        sql += " AND status=?"
+        args.append(status)
+    if account:
+        sql += " AND account=?"
+        args.append(account)
+    sql += " ORDER BY id DESC LIMIT ?"
+    args.append(limit)
+    st.next_ready()  # cập nhật video hết hạn
+    rows = [row_dict(r) for r in st.db.execute(sql, args).fetchall()]
+    counts = dict(st.db.execute("SELECT status, COUNT(*) FROM videos GROUP BY status").fetchall())
+    return {"videos": rows, "counts": counts}
+
+
+def _video(vid):
+    r = store().get(vid)
+    if not r:
+        raise HTTPException(404, "Không thấy video")
+    return r
+
+
+@app.get("/api/videos/{vid}/file")
+def api_video_file(vid: int):
+    r = _video(vid)
+    if not Path(r["path"]).exists():
+        raise HTTPException(404, "File video đã bị xóa")
+    return FileResponse(r["path"], media_type="video/mp4")
+
+
+@app.get("/api/videos/{vid}/thumb")
+def api_video_thumb(vid: int):
+    r = _video(vid)
+    thumb = ROOT / "data" / "thumbs" / f"{vid}.jpg"
+    if not thumb.exists():
+        if not Path(r["path"]).exists():
+            raise HTTPException(404)
+        thumb.parent.mkdir(parents=True, exist_ok=True)
+        from ..render import ffmpeg_exe
+        subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-ss", "6", "-i", r["path"], "-frames:v", "1",
+                        "-vf", "scale=360:-1", "-q:v", "4", str(thumb)], check=False)
+        if not thumb.exists():
+            raise HTTPException(404)
+    return FileResponse(thumb, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.patch("/api/videos/{vid}")
+def api_video_patch(vid: int, p: dict = Body(...)):
+    r = _video(vid)
+    st = store()
+    fields = {}
+    if "caption" in p:
+        fields["caption"] = str(p["caption"])[:2000]
+    if "hashtags" in p:
+        tags = [t if t.startswith("#") else "#" + t for t in (str(x).strip() for x in p["hashtags"]) if t]
+        fields["hashtags"] = json.dumps(tags, ensure_ascii=False)
+    if "account" in p:
+        accounts_mod.find(core.get_accounts(cfg()), p["account"])
+        fields["account"] = p["account"]
+    if p.get("status") == "ready":
+        now = dt.datetime.now()
+        fields.update(status="ready", error=None, attempts=0)
+        if r["expires_at"] < now.isoformat():
+            fields["expires_at"] = (now + dt.timedelta(days=2)).isoformat(timespec="seconds")
+    if fields:
+        st.db.execute(f"UPDATE videos SET {', '.join(k + '=?' for k in fields)} WHERE id=?", (*fields.values(), vid))
+        st.db.commit()
+    return row_dict(st.get(vid))
+
+
+@app.delete("/api/videos/{vid}")
+def api_video_delete(vid: int, remove_file: bool = True):
+    r = _video(vid)
+    st = store()
+    if remove_file and r["path"]:
+        Path(r["path"]).unlink(missing_ok=True)
+    (ROOT / "data" / "thumbs" / f"{vid}.jpg").unlink(missing_ok=True)
+    st.db.execute("DELETE FROM videos WHERE id=?", (vid,))
+    st.db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/videos/{vid}/post")
+def api_video_post(vid: int):
+    r = _video(vid)
+
+    def work(job):
+        c = cfg()
+        st = core.get_store(c)
+        acc = accounts_mod.find(core.get_accounts(c), r["account"])
+        if not core.post_row(c, st, st.get(vid), acc):
+            raise RuntimeError(st.get(vid)["error"] or "Đăng không thành công")
+        return {"video_id": vid}
+
+    return start_job("post", f"Đăng “{r['title']}” lên {r['account']}", work).to_dict()
+
+
+# ------------------------------------------------------------------ API: tạo video
+@app.post("/api/make")
+def api_make(p: dict = Body(...)):
+    c = cfg()
+    accs = core.get_accounts(c)
+    if not accs:
+        raise HTTPException(400, "Hãy thêm tài khoản trước.")
+    acc = accounts_mod.find(accs, p.get("account") or accs[0]["name"])
+    kind = p.get("kind", "ngay")
+    if kind == "ngay":
+        d = dt.date.fromisoformat(p.get("date") or dt.date.today().isoformat())
+        label = "NGÀY MAI" if p.get("label") == "NGÀY MAI" else "HÔM NAY"
+        script = scriptgen.build_day_script(d, label, salt=acc["name"])
+    else:
+        chi = int(p.get("chi", 0))
+        y, m = map(int, (p.get("month") or dt.date.today().strftime("%Y-%m")).split("-"))
+        script = scriptgen.build_month_script(chi, y, m, salt=acc["name"])
+    script["key"] = f"{acc['name']}-{script['key']}-{int(time.time())}"
+    queue = bool(p.get("queue", True))
+
+    def work(job):
+        job.lines.append("Đang chờ tới lượt dựng video...")
+        sc, path, dur = core.build_and_render(c, script, ROOT / c.get("output_dir", "output") / "thu_cong",
+                                              acc=acc)
+        st = core.get_store(c)
+        n = dt.datetime.now()
+        st.add_video(sc, path, dur, n, n + dt.timedelta(days=3), 4, account=acc["name"])
+        vid = st.db.execute("SELECT id FROM videos WHERE key=?", (sc["key"],)).fetchone()[0]
+        if not queue:  # chỉ lưu để xem, không tự đăng
+            st.db.execute("UPDATE videos SET status='saved' WHERE id=?", (vid,))
+            st.db.commit()
+        return {"video_id": vid, "path": str(path), "duration": dur}
+
+    return start_job("make", script["title"] + f" ({acc['name']})", work).to_dict()
+
+
+@app.post("/api/produce")
+def api_produce(p: dict = Body(default={})):
+    def work(job):
+        c = cfg()
+        core.produce(c, core.get_store(c), force=bool(p.get("force")), only=p.get("account") or None)
+        return {}
+    return start_job("produce", "Làm video cả ngày cho các tài khoản", work).to_dict()
+
+
+# ------------------------------------------------------------------ API: xu hướng
+_trend_cache = {}
+
+
+@app.get("/api/trends")
+def api_trends():
+    return _trend_cache or {"empty": True}
+
+
+@app.post("/api/trends/scan")
+def api_trends_scan():
+    def work(job):
+        r = trends.gather(cfg().get("trends", {}).get("queries", ["tử vi"]))
+        res = {"chi_rank": [{"chi": CHI[c], "animal": ANIMAL[c], "emoji": EMOJI[c], "count": n} for c, n in r["chi_rank"]],
+               "suggestions": r["suggestions"][:24], "titles": r["titles"][:40], "trends": r["trends"],
+               "hints": r["hints"], "scanned_at": dt.datetime.now().isoformat(timespec="minutes")}
+        _trend_cache.clear()
+        _trend_cache.update(res)
+        return res
+    return start_job("trends", "Quét chủ đề tử vi đang hot", work).to_dict()
+
+
+# ------------------------------------------------------------------ API: cài đặt
+@app.get("/api/settings")
+def api_settings():
+    c = cfg()
+    key = (c.get("llm", {}) or {}).get("api_key", "")
+    c.setdefault("llm", {})["api_key"] = ("•" * 8 + key[-4:]) if key else ""
+    return {"settings": c, "voices": core.voice_presets((c.get("tts", {}) or {}).get("mode", "v3turbo"))}
+
+
+@app.put("/api/settings")
+def api_settings_save(new: dict = Body(...)):
+    c = cfg()
+    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok"):
+        if isinstance(new.get(sec), dict):
+            c.setdefault(sec, {}).update(new[sec])
+    if "channel_name" in new:
+        c["channel_name"] = str(new["channel_name"])
+    k = (new.get("llm") or {}).get("api_key")
+    if k is not None and str(k).startswith("•"):
+        c["llm"]["api_key"] = (core.load_cfg().get("llm", {}) or {}).get("api_key", "")
+    try:
+        dt.time.fromisoformat(c["schedule"]["produce_at"])
+    except Exception:
+        raise HTTPException(400, "Giờ làm video không hợp lệ (đúng dạng 04:30).")
+    core.save_cfg(c)
+    return {"ok": True}
+
+
+@app.post("/api/upload-voice")
+async def api_upload_voice(file: UploadFile = File(...)):
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in (".wav", ".mp3", ".flac", ".m4a"):
+        raise HTTPException(400, "Chỉ nhận file .wav, .mp3, .flac, .m4a")
+    d = ROOT / "data" / "voices"
+    d.mkdir(parents=True, exist_ok=True)
+    name = "".join(ch for ch in Path(file.filename).stem if ch.isalnum() or ch in "-_")[:40] or "giong"
+    out = d / f"{name}_{int(time.time())}{ext}"
+    out.write_bytes(await file.read())
+    return {"path": str(out)}
+
+
+# ------------------------------------------------------------------ API: việc nền, nhật ký
+@app.get("/api/jobs")
+def api_jobs():
+    with _jobs_lock:
+        jobs = [j.to_dict() for j in reversed(JOBS.values())]
+    return {"jobs": jobs[:15]}
+
+
+@app.post("/api/jobs/{jid}/cancel")
+def api_job_cancel(jid: str):
+    j = JOBS.get(jid)
+    if not j:
+        raise HTTPException(404)
+    j.cancel.set()
+    return {"ok": True}
+
+
+@app.get("/api/logs")
+def api_logs(lines: int = 400, level: str = ""):
+    p = ROOT / "logs" / "apptuvi.log"
+    if not p.exists():
+        return {"lines": []}
+    with open(p, "rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        f.seek(max(0, size - 400_000))
+        data = f.read().decode("utf-8", "ignore").splitlines()[-lines * 3:]
+    out = []
+    for line in data:
+        parts = line.split(" ", 3)
+        if len(parts) == 4 and parts[2] in ("INFO", "WARNING", "ERROR"):
+            out.append({"time": parts[0] + " " + parts[1], "level": parts[2], "msg": parts[3]})
+        elif out:
+            out[-1]["msg"] += "\n" + line
+    if level:
+        out = [x for x in out if x["level"] == level]
+    return {"lines": out[-lines:]}
+
+
+# ------------------------------------------------------------------ API: hệ thống
+def _startup_lnk():
+    import os
+    return Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "AppTuVi.lnk"
+
+
+@app.get("/api/system")
+def api_system():
+    win = sys.platform.startswith("win")
+    return {"windows": win, "autostart": win and _startup_lnk().exists(), "root": str(ROOT)}
+
+
+@app.post("/api/system/autostart")
+def api_autostart(p: dict = Body(...)):
+    if not sys.platform.startswith("win"):
+        raise HTTPException(400, "Chỉ dùng được trên Windows.")
+    lnk = _startup_lnk()
+    if p.get("enabled"):
+        ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK); $s.TargetPath=$env:BAT; "
+              "$s.Arguments='auto'; $s.WorkingDirectory=$env:DIR; $s.WindowStyle=7; $s.Save()")
+        import os
+        env = {**os.environ, "LNK": str(lnk), "BAT": str(ROOT / "AppTuVi.bat"), "DIR": str(ROOT)}
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], env=env, check=False,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        lnk.unlink(missing_ok=True)
+    return {"autostart": lnk.exists()}
+
+
+@app.post("/api/system/shutdown")
+def api_shutdown():
+    import os
+    log.info("Tắt phần mềm theo yêu cầu từ trang quản trị.")
+    threading.Timer(0.6, lambda: os._exit(0)).start()
+    return {"ok": True}
+
+
+@app.get("/api/meta")
+def api_meta():
+    return {"chi": [{"i": i, "name": CHI[i], "animal": ANIMAL[i], "emoji": EMOJI[i]} for i in range(12)]}
+
+
+app.mount("/assets", StaticFiles(directory=str(ROOT / "assets")), name="assets")
+app.mount("/", StaticFiles(directory=str(STATIC), html=True), name="static")
+
+
+@app.exception_handler(Exception)
+async def all_errors(request, exc):
+    log.exception("Lỗi API %s", request.url.path)
+    return JSONResponse({"detail": str(exc)}, status_code=500)
+
+
+# ------------------------------------------------------------------ khởi động
+def port_busy(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--auto", action="store_true", help="bật chế độ tự động ngay khi mở")
+    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--port", type=int, default=PORT)
+    a = ap.parse_args()
+    url = f"http://127.0.0.1:{a.port}"
+    if port_busy(a.port):
+        print("AppTuVi đang chạy rồi, mở trang quản trị:", url)
+        if not a.no_browser:
+            webbrowser.open(url)
+        return
+    core.setup_logging()
+    logging.getLogger().addHandler(JobLogHandler())
+    for noisy in ("uvicorn.access",):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+    if a.auto or core.load_state().get("autorun"):
+        SCHED.start()
+    if not a.no_browser:
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    print(f"\n  Trang quản trị AppTuVi: {url}\n  Đóng cửa sổ này sẽ tắt phần mềm.\n")
+    import uvicorn
+    uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

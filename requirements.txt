@@ -7,3 +7,6 @@ soxr
 imageio-ffmpeg
 playwright>=1.45
 pysocks
+fastapi
+uvicorn
+python-multipart
