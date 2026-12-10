@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AppTuVi Phone</string>
+    <string name="service_name">AppTuVi tự đăng TikTok</string>
+    <string name="service_desc">Cho phép AppTuVi tự bấm trong app TikTok để đăng video tử vi, đọc số follower của kênh và chụp màn hình khi có lỗi để báo lên Telegram. Khi bật mục này, máy chủ AppTuVi trên điện thoại sẽ chạy nền.</string>
+</resources>
