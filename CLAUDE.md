@@ -74,7 +74,10 @@ tuvi/composer.py       make_video(): kịch bản → TTS từng đoạn → âm
 tuvi/thay.py           Kiểu "Thầy tử vi": vẽ nhân vật, miệng theo RMS giọng, chớp mắt, gật/lắc đầu theo tone,
                        phụ đề karaoke, chữ to mở đầu, thẻ CTA (nút + THEO DÕI → ✓ ĐÃ THEO DÕI)
 tuvi/render.py         Kiểu "Vũ trụ" + tiện ích chung: font(), emoji_img(), pill(), ffmpeg_exe()
-tuvi/telegram.py       Gửi tin Bot API bằng requests: send() (HTML, tự chia tin dài), bot_name(), find_chats() (getUpdates → chat ID)
+tuvi/telegram.py       Gửi tin Bot API bằng requests: send() (HTML, tự chia tin dài), bot_name(), find_chats() (getUpdates → chat ID;
+                       khi PhoneWatcher đang chạy thì dùng danh sách chat đã nhớ `_RECENT`, vì 2 getUpdates cùng lúc sẽ xung đột)
+tuvi/phone.py          Đăng bằng điện thoại Android: send_job() (gửi tin #tuvi + file video sang bot điện thoại, nén <19 MB),
+                       PhoneWatcher (getUpdates của bot máy tính → handle_update: result/stats/hello/ack), check_timeouts(), ping()
 tuvi/report.py         Báo cáo hằng ngày + tăng trưởng kênh: bảng channel_stats (mỗi ngày/tài khoản 1 dòng, ghi từ
                        core.save_profile_info), growth(), refresh_all(), build(), send_report(), maybe_send(), notify()
 tuvi/store.py          SQLite data/apptuvi.db: bảng videos (status ready|posting|posted|failed|expired, account), slots, runs
@@ -84,6 +87,8 @@ tuvi/tiktok.py         Playwright: _open(), login_wait(), open_profile(), read_p
 tuvi/updater.py        Tự cập nhật (git hoặc zip GitHub), code_fingerprint(), restart()
 tuvi/web/server.py     FastAPI: Job/JOBS, Scheduler, UpdateWatcher, mọi /api/*, phục vụ giao diện từ RAM
 tuvi/web/static/       index.html, app.css, app.js (SPA thuần, không framework, router theo hash #/...)
+android/               App Android "AppTuVi Phone" (Kotlin, không thư viện ngoài). GitHub Actions (.github/workflows/android.yml)
+                       build mỗi lần push thư mục android/ và đăng APK vào release `android-latest`.
 ```
 
 ### Luồng chính
@@ -117,8 +122,8 @@ Scheduler (server.py) → core.tick() mỗi ~30 giây khi bật "Tự động"
 Phần mềm **không lưu mật khẩu TikTok**: người dùng tự đăng nhập trong cửa sổ Chrome, phần mềm chỉ giữ profile.
 
 ### Cấu hình (config.yaml → data/settings.yaml)
-`channel_name`, `video{style, fps, music_gain, sfx, sfx_gain, workers, keep_work}`, `cta{enabled, button, lines[]}` (dùng `{lich}` = "mỗi ngày"/"mỗi tháng"), `tts{engine, mode, voice, ref_audio}`, `llm{provider, model, api_key_env, api_key, effort}`, `agent{enabled, script_model, trend_model, web_search, max_searches, trend_cache_hours, monthly_budget_usd}`, `trends{enabled, queries}`, `plan{...}`, `schedule{produce_at, golden_hours, window_minutes}`, `tiktok{enabled, headless, mode, ai_label}`, `storage{delete_posted, delete_after_hours}`, `telegram{enabled, bot_token (cất trong secrets.json), chat_id, report_at, refresh_stats, notify_errors, follower_goal}`.
-Tài khoản (`ACCOUNT_KEYS` trong core.py): `name, enabled, channel_name, proxy, golden_hours, content[ngay_homnay|ngay_mai|tuoi], tuoi_count, voice, style, mode(post|draft), cta[]`.
+`channel_name`, `video{style, fps, music_gain, sfx, sfx_gain, workers, keep_work}`, `cta{enabled, button, lines[]}` (dùng `{lich}` = "mỗi ngày"/"mỗi tháng"), `tts{engine, mode, voice, ref_audio}`, `llm{provider, model, api_key_env, api_key, effort}`, `agent{enabled, script_model, trend_model, web_search, max_searches, trend_cache_hours, monthly_budget_usd}`, `trends{enabled, queries}`, `plan{...}`, `schedule{produce_at, golden_hours, window_minutes}`, `tiktok{enabled, headless, mode, ai_label}`, `storage{delete_posted, delete_after_hours}`, `telegram{enabled, bot_token (cất trong secrets.json), chat_id, report_at, refresh_stats, notify_errors, follower_goal}`, `phone{enabled, bot_username, result_timeout_hours}`.
+Tài khoản (`ACCOUNT_KEYS` trong core.py): `name, enabled, channel_name, proxy, golden_hours, content[ngay_homnay|ngay_mai|tuoi], tuoi_count, voice, style, mode(post|draft), cta[], device(pc|phone)`.
 YAML đọc `06:45` không có ngoặc thành số (405) → accounts.py tự đổi lại thành "06:45".
 
 ### API (server.py)
@@ -127,7 +132,7 @@ YAML đọc `06:45` không có ngoặc thành số (405) → accounts.py tự đ
 `/api/videos` (+ `/{id}/file|thumb|post`, PATCH, DELETE), `/api/make`, `/api/produce`, `/api/trends` (+ `/scan`),
 `/api/trends/ai` (Claude tìm trend, luôn tìm mới), `/api/agent/usage`, `/api/agent/test`,
 `/api/settings` (GET trả kèm `llm_models`, `agent`, `agent_usage`, `agent_script_models`, `agent_trend_models`; PUT), `/api/llm/test`, `/api/upload-voice`, `/api/jobs` (+ `/{id}/cancel`), `/api/logs`,
-`/api/telegram/{find-chat|test|report}`, `/api/report/preview`, `/api/channels/growth?days=30`,
+`/api/telegram/{find-chat|test|report}`, `/api/report/preview`, `/api/channels/growth?days=30`, `/api/phone/{ping|stats}` (POST), `/api/phone/status`,
 `/api/update` (+ `/check`, `/apply`, `/settings`), `/api/system` (+ `/autostart`, `/restart`, `/shutdown`), `/api/meta`.
 Việc chạy lâu dùng `start_job(kind, title, fn)`; giao diện theo dõi qua `/api/jobs` và `watchJob(job, cb)` trong app.js.
 Route bắt mọi `/api/*` không tồn tại trả 404 kèm lời nhắn "khởi động lại phần mềm". Route này phải nằm **sau** mọi API khác.
@@ -177,6 +182,15 @@ Route bắt mọi `/api/*` không tồn tại trả 404 kèm lời nhắn "khở
   - Chi phí AI "từ báo cáo trước" = `agent.usage_summary().usd` trừ số đã lưu lần gửi trước (`state.json` → `report_ai`). llm.py cũ vẫn chưa tính tiền.
   - `post_row()` đăng lỗi → `report.notify()` nhắn ngay (luồng nền). Lỗi kết nối không được để lộ token trong log (telegram._call thay bằng ***).
   - Sandbox không vào được api.telegram.org: đã thử bằng máy chủ giả lập (đổi `telegram.API`).
+
+- **Đăng bằng điện thoại Android** (người dùng yêu cầu 12/2026: "app apk tự động đăng video tiktok và báo cáo dữ liệu kênh, app và web gọi nhau qua telegram", chọn "tự động hoàn toàn, có lỗi thì nhắn lên tele, app trên điện thoại là một máy chủ AI độc lập"):
+  - Tài khoản `device: phone` → `core.post_row()` gọi `phone.send_job()` thay vì Chrome. Khung giờ ghi `sent`, khi điện thoại báo `result` thì đổi video sang `posted/failed` và khung giờ `sent` → `posted/failed`. Quá `result_timeout_hours` không có kết quả → `failed` + `report.notify()`. Danh sách video đang chờ kết quả: `state.json` → `phone_sent`.
+  - Hai bot: bot máy tính (mục telegram) và bot điện thoại (token chỉ nằm trong app). Cả hai phải bật **Bot-to-Bot Communication** trong @BotFather (Bot API 10.0, 5/2026: bot nhắn bot khác qua `chat_id="@username"`). Máy tính chỉ nhận tin `#tuvi {json}` từ đúng `phone.bot_username`; điện thoại chỉ nhận từ đúng tên bot máy tính.
+  - Giao thức (text `#tuvi {json}`): máy tính → điện thoại: `job{id, account, handle, nickname, caption, title, post_at, expires_at}` + document (caption `#tuvi {"t":"file","id"}`), `accounts{items}`, `ping`, `stats_request`, `cancel{id}`. Điện thoại → máy tính: `ack{id}`, `result{id, ok, msg}`, `stats{account, handle, followers, following, likes}`, `hello{version, queue, paused, tiktok, ai_usd}` (mỗi 30 phút).
+  - Bot chỉ tải được file ≤ 20 MB (getFile) → `phone._shrink()` nén bằng ffmpeg nếu > 19 MB. Đã thử: 29 MB → 16,7 MB.
+  - App Android (`android/app/src/main/java/vn/apptuvi/phone/`): `Server` chạy bên trong `TuviAccessibilityService` (dịch vụ Trợ năng được hệ thống giữ sống, không cần foreground service). `TikTokFlow` tự bấm: mở TikTok → Hồ sơ → đổi tài khoản theo @handle → nút + → Tải lên → chọn video đầu lưới → Tiếp → điền mô tả → Đăng. Mỗi bước có cách bấm theo chữ Việt/Anh; sau 9 giây chưa xong thì gọi Claude (công cụ `act`, model mặc định Haiku 5.5, tắt thinking) với danh sách phần tử màn hình. Video chỉ được chép vào thư viện (Movies/AppTuVi) ngay trước khi đăng để là video mới nhất, đăng xong thì xóa. Gặp captcha: chụp màn hình nhắn chủ máy, chờ 15 phút, KHÔNG giải. Đăng lỗi thử lại 1 lần sau 10 phút (trừ bị đăng xuất/thiếu quyền). Đọc số liệu mỗi ngày lúc `statsAt` (mặc định 21:45). Chủ máy ghép đôi bằng `/start <mã 6 số>`; lệnh `/status /queue /stats /pause /resume /retry`, nhắn tự do thì Claude trả lời (có công cụ xem trạng thái, đăng lại, tạm dừng). Ngân sách AI riêng của điện thoại (mặc định 3 USD/tháng).
+  - Khóa ký APK `android/apptuvi.keystore` (mật khẩu `android`) được commit để bản mới cài đè được bản cũ. Repo công khai nên ai cũng ký được APK cùng khóa: chỉ cài APK từ release `android-latest` của repo này.
+  - **Chưa thử trên điện thoại và TikTok thật** (sandbox không có Android SDK/emulator, build chạy trên GitHub Actions). Phần máy tính đã thử bằng máy chủ Telegram giả lập. Chữ trên nút TikTok gom ở đầu `TikTokFlow.kt` (`PROFILE_TAB`, `CREATE_BTN`, `UPLOAD_BTN`, `NEXT_BTN`, `POST_BTN`...): TikTok đổi giao diện thì sửa ở đó trước.
 
 ## 6. Việc có thể làm tiếp (người dùng chưa yêu cầu chốt)
 

@@ -364,7 +364,7 @@ function drawRibbon(sch) {
   const now = new Date();
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const accMap = Object.fromEntries((S.status?.accounts || []).map((a) => [a.name, a]));
-  const SL = { posted: "Đã đăng", failed: "Đăng lỗi", due: "Đang tới giờ", planned: "Sắp đăng", missed: "Đã lỡ giờ", empty: "Không có video", off: "Tài khoản đang tắt", skipped: "Bỏ qua (đang tắt đăng TikTok)" };
+  const SL = { posted: "Đã đăng", sent: "Đã gửi sang điện thoại, chờ điện thoại đăng", failed: "Đăng lỗi", due: "Đang tới giờ", planned: "Sắp đăng", missed: "Đã lỡ giờ", empty: "Không có video", off: "Tài khoản đang tắt", skipped: "Bỏ qua (đang tắt đăng TikTok)" };
   const lanes = sch.lanes.map((ln) => {
     const acc = accMap[ln.account] || {};
     const dcls = !ln.enabled ? "off" : acc.logged_in === false ? "warn" : "";
@@ -596,11 +596,11 @@ async function pageAccounts(v) {
         : `<div class="cell-stack"><span class="small muted">Không dùng</span>${pc?.ok ? `<span class="small muted">IP máy ${h(pc.ip)}</span>` : ""}</div>`;
       return `<tr>
         <td><div class="acc">${avatar(a.name, a.avatar_url)}<div><b>${h(a.name)}</b><span>${h(a.channel_name || "Chưa có tên kênh")}${a.tiktok?.nickname ? ` · ${h(a.tiktok.nickname)}` : ""}</span>${a.tiktok ? `<span class="tk" title="Cập nhật ${h(fmtWhen(a.tiktok.updated_at))}">${h(tkStats(a.tiktok))}</span>` : ""}</div></div></td>
-        <td><div class="cell-stack">${a.logged_in ? pill("ok", "Đã đăng nhập") : pill("ready", "Cần đăng nhập")}${a.chrome_open ? pill("due", "Chrome đang mở") : a.busy ? pill("posting", "Đang dùng") : ""}<label class="switch small"><input type="checkbox" data-en="${h(a.name)}" ${a.enabled ? "checked" : ""}><span class="tr"></span>${a.enabled ? "Đang bật" : "Đang tắt"}</label></div></td>
+        <td><div class="cell-stack">${a.device === "phone" ? pill("ok", "Đăng nhập trên điện thoại") : a.logged_in ? pill("ok", "Đã đăng nhập") : pill("ready", "Cần đăng nhập")}${a.chrome_open ? pill("due", "Chrome đang mở") : a.busy ? pill("posting", "Đang dùng") : ""}<label class="switch small"><input type="checkbox" data-en="${h(a.name)}" ${a.enabled ? "checked" : ""}><span class="tr"></span>${a.enabled ? "Đang bật" : "Đang tắt"}</label></div></td>
         <td>${proxyCell}</td>
         <td class="hours"><div class="chips">${a.golden_hours.map((x) => `<span class="chip time">${h(x)}</span>`).join("")}</div></td>
         <td><div class="cell-stack"><div class="chips">${a.content.map((c) => `<span class="chip">${h(CONTENT[c])}${c === "tuoi" ? ` ×${a.tuoi_count}` : ""}</span>`).join("")}</div><span class="small muted">${h(STYLE[a.style])}, giọng ${h(a.voice || "mặc định")}</span></div></td>
-        <td>${pill(a.mode === "post" ? "ok" : "planned", MODE[a.mode])}</td>
+        <td><div class="cell-stack">${a.device === "phone" ? pill("due", "Đăng bằng điện thoại") : pill(a.mode === "post" ? "ok" : "planned", MODE[a.mode])}</div></td>
         <td><div class="actions">
           ${a.chrome_open ? `<button class="btn sm gold" data-close-chrome="${h(a.name)}">${ic("x")}Đóng Chrome</button>`
             : `<div class="menu-wrap"><button class="btn sm" data-open-chrome="${h(a.name)}" aria-haspopup="true" ${a.busy ? "disabled title=\"Đang đăng video\"" : ""}>${ic("chrome")}Mở Chrome${ic("down", "caret")}</button></div>`}
@@ -653,7 +653,8 @@ function chromeMenu(btn) {
 function accountForm(a, data) {
   const isNew = !a;
   const n = data.accounts.length + 1;
-  const f = a ? JSON.parse(JSON.stringify(a)) : { name: `kenh${n}`, enabled: true, channel_name: "", proxy: "", golden_hours: [...(data.defaults.golden_hours || ["06:45", "11:45", "19:30", "21:15"])], content: ["ngay_homnay", "tuoi"], tuoi_count: 2, voice: data.voices[0]?.id || "", style: "thay", mode: "draft" };
+  const f = a ? JSON.parse(JSON.stringify(a)) : { name: `kenh${n}`, enabled: true, channel_name: "", proxy: "", golden_hours: [...(data.defaults.golden_hours || ["06:45", "11:45", "19:30", "21:15"])], content: ["ngay_homnay", "tuoi"], tuoi_count: 2, voice: data.voices[0]?.id || "", style: "thay", mode: "draft", device: "pc" };
+  f.device = f.device || "pc";
   const voiceOpts = (cur) => {
     const g = (gd) => data.voices.filter((x) => x.gender === gd).map((x) => `<option value="${h(x.id)}" ${x.id === cur ? "selected" : ""}>${h(x.id)} – ${h(x.desc)}</option>`).join("");
     const custom = cur && !data.voices.some((x) => x.id === cur);
@@ -677,7 +678,9 @@ function accountForm(a, data) {
         <div class="help">File ghi âm 3–8 giây, rõ tiếng, không nhạc nền. Chỉ dùng giọng của bạn hoặc người đã đồng ý.</div></div>
       <div class="field"><div class="lab">Kiểu video</div><div class="tiles" id="aStyle"><button class="tile" data-s="thay"><b>Thầy tử vi</b><span>Ông thầy hoạt hình nhép miệng, phụ đề karaoke</span></button><button class="tile" data-s="cosmic"><b>Vũ trụ</b><span>Đồ họa vòng 12 con giáp, chữ chuyển động</span></button></div></div>
       <div class="field"><label for="aCta">Câu kêu gọi riêng cuối video</label><textarea class="input" id="aCta" rows="3" placeholder="Để trống để dùng câu chung trong Cài đặt">${h((f.cta || []).join("\n"))}</textarea><div class="help">Mỗi dòng một câu. Ví dụ: Theo dõi kênh để xem tử vi {lich} nhé!</div></div>
-      <div class="field"><div class="lab">Khi tới giờ đăng</div><div class="seg" id="aMode"><button data-m="draft">Lưu nháp để tôi duyệt</button><button data-m="post">Đăng luôn</button></div></div>
+      <div class="field"><div class="lab">Đăng bằng</div><div class="seg" id="aDev"><button data-d="pc">Máy tính (Chrome)</button><button data-d="phone">Điện thoại Android</button></div>
+        <div class="help" id="aDevHelp"></div></div>
+      <div class="field" id="aModeF"><div class="lab">Khi tới giờ đăng</div><div class="seg" id="aMode"><button data-m="draft">Lưu nháp để tôi duyệt</button><button data-m="post">Đăng luôn</button></div></div>
       <label class="switch field" style="flex-direction:row"><input type="checkbox" id="aEn" ${f.enabled ? "checked" : ""}><span class="tr"></span><span>Bật tài khoản này</span></label>
     </div>
     <div class="drawer-f">${isNew ? "" : `<button class="btn ghost danger" id="aDel">${ic("trash")}Xóa tài khoản</button><button class="btn ghost" id="aOut">${ic("out")}Đăng xuất</button>`}
@@ -691,12 +694,18 @@ function accountForm(a, data) {
     $$("#aStyle .tile").forEach((b) => b.classList.toggle("on", b.dataset.s === f.style));
     $$("#aMode button").forEach((b) => b.classList.toggle("on", b.dataset.m === f.mode));
     $("#aTuoiF").hidden = !f.content.includes("tuoi");
+    $$("#aDev button").forEach((b) => b.classList.toggle("on", b.dataset.d === f.device));
+    $("#aModeF").hidden = f.device === "phone";
+    $("#aDevHelp").textContent = f.device === "phone"
+      ? "Tới giờ đăng, máy tính gửi video qua Telegram sang app AppTuVi Phone, điện thoại tự đăng trong app TikTok (đăng luôn, không lưu nháp). Đăng nhập tài khoản này trong app TikTok trên điện thoại và điền ô Tên kênh dạng @tenkenh để điện thoại chuyển sang đúng tài khoản. Cài trong Cài đặt > Điện thoại Android."
+      : "Máy tính mở Chrome riêng của tài khoản để đăng trên TikTok Studio.";
   };
   drawHours(); drawTiles();
   $("#aHourAdd").onclick = () => { const t = $("#aHourIn").value; if (t && !f.golden_hours.includes(t)) { f.golden_hours.push(t); drawHours(); } $("#aHourIn").value = ""; };
   $$("#aContent .tile").forEach((b) => b.onclick = () => { const c = b.dataset.c; f.content = f.content.includes(c) ? f.content.filter((x) => x !== c) : [...f.content, c]; drawTiles(); });
   $$("#aStyle .tile").forEach((b) => b.onclick = () => { f.style = b.dataset.s; drawTiles(); });
   $$("#aMode button").forEach((b) => b.onclick = () => { f.mode = b.dataset.m; drawTiles(); });
+  $$("#aDev button").forEach((b) => b.onclick = () => { f.device = b.dataset.d; drawTiles(); });
   $("#aVoiceUp").onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
     const fd = new FormData(); fd.append("file", file);
@@ -809,16 +818,16 @@ async function pageTrends(v) {
 
 // ================================================================== CÀI ĐẶT
 async function pageSettings(v) {
-  const { settings: s, report_last: repLast, voices, llm_models: llmModels, agent: ag, agent_usage: agU, agent_script_models: agSM, agent_trend_models: agTM } = await api("/api/settings");
+  const { settings: s, report_last: repLast, phone_state: phSt, voices, llm_models: llmModels, agent: ag, agent_usage: agU, agent_script_models: agSM, agent_trend_models: agTM } = await api("/api/settings");
   const o = JSON.parse(JSON.stringify(s));
-  ["video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "storage", "telegram"].forEach((k) => o[k] = o[k] || {});
+  ["video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "storage", "telegram", "phone"].forEach((k) => o[k] = o[k] || {});
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="tr"></span><span>${label}</span></label>`;
   const row = (title, help, ctl) => `<div class="srow"><div class="lab"><b>${title}</b><span>${help}</span></div><div>${ctl}</div></div>`;
   const vopts = voices.map((x) => `<option value="${h(x.id)}" ${x.id === o.tts.voice ? "selected" : ""}>${h(x.id)} – ${h(x.desc)}</option>`).join("");
   const [sys, upd] = await Promise.all([api("/api/system"), api("/api/update")]);
   const ver = upd.version || {};
   const verText = ver.short ? `${ver.short}${ver.date ? ", " + fmtWhen(ver.date) : ""}${ver.subject ? ": " + ver.subject : ""}` : "Không rõ";
-  const secs = [["voice", "Giọng đọc"], ["video", "Video"], ["cta", "Kêu gọi cuối video"], ["schedule", "Lịch chạy"], ["tiktok", "Đăng TikTok"], ["agent", "Agent AI Claude"], ["telegram", "Báo cáo Telegram"], ["ai", "AI viết lại câu chữ"], ["trend", "Nguồn xu hướng"], ["system", "Hệ thống"]];
+  const secs = [["voice", "Giọng đọc"], ["video", "Video"], ["cta", "Kêu gọi cuối video"], ["schedule", "Lịch chạy"], ["tiktok", "Đăng TikTok"], ["agent", "Agent AI Claude"], ["telegram", "Báo cáo Telegram"], ["phone", "Điện thoại Android"], ["ai", "AI viết lại câu chữ"], ["trend", "Nguồn xu hướng"], ["system", "Hệ thống"]];
   v.innerHTML = `<div class="settings"><nav class="toc">${secs.map(([k, l]) => `<a href="#/settings" data-to="${k}">${l}</a>`).join("")}</nav><div>
     <section class="panel sec" id="s-voice"><div class="panel-h"><h2>Giọng đọc</h2></div>
       ${row("Bộ đọc", "VieNeu-TTS chạy ngay trên máy, không cần Internet sau lần tải đầu.", `<select class="input" id="tEngine"><option value="vieneu">VieNeu-TTS</option><option value="silent">Không giọng (chỉ để thử)</option></select>`)}
@@ -867,6 +876,12 @@ async function pageSettings(v) {
       ${row("Báo lỗi ngay", "Đăng video lỗi hoặc hết phiên đăng nhập thì nhắn ngay, không chờ tới giờ báo cáo.", sw("gErr", o.telegram.notify_errors !== false, "Bật"))}
       ${row("Mục tiêu follower mỗi kênh", "Báo cáo cho biết mỗi kênh đã đạt bao nhiêu phần trăm và còn khoảng bao nhiêu ngày nữa. Đặt 0 để ẩn.", `<input type="number" class="input" id="gGoal" min="0" step="100" value="${o.telegram.follower_goal ?? 1000}" style="max-width:130px">`)}
       ${row("Gửi ngay", repLast ? `Lần gửi gần nhất: ${h(fmtWhen(repLast))}.` : "Chưa gửi lần nào. Lưu cài đặt trước rồi bấm gửi.", `<div class="row"><button class="btn sm" id="gPrev">Xem trước</button><button class="btn sm primary" id="gNow">${ic("send")}Gửi báo cáo ngay</button></div><pre class="help" id="gPre" hidden style="white-space:pre-wrap;font:inherit;font-size:12.5px"></pre>`)}
+    </section>
+    <section class="panel sec" id="s-phone"><div class="panel-h"><h2>Điện thoại Android</h2><span class="sub">Điện thoại tự đăng TikTok, nói chuyện với máy tính qua Telegram</span></div>
+      ${row("Cách cài (làm 1 lần)", "Cần một điện thoại Android 10 trở lên, cắm sạc và có mạng.", `<ol class="small" style="margin:0;padding-left:18px;line-height:1.7"><li>Cài bot Telegram của máy tính ở mục “Báo cáo Telegram” phía trên trước.</li><li>Trong <b>@BotFather</b>, tạo thêm một bot MỚI cho điện thoại (<b>/newbot</b>). Sau đó vào <b>/mybots</b>, chọn từng bot, <b>Bot Settings</b>, bật <b>Bot-to-Bot Communication</b> cho CẢ HAI bot.</li><li>Trên điện thoại, tải và cài app <a href="https://github.com/alohabeauty36-bot/tuvi/releases/download/android-latest/AppTuViPhone.apk" target="_blank" rel="noopener">AppTuViPhone.apk</a>. Mở app, dán mã bot điện thoại và tên bot máy tính, bật Trợ năng, rồi nhắn mã ghép đôi cho bot điện thoại.</li><li>Đăng nhập các tài khoản TikTok trong app TikTok trên điện thoại.</li><li>Nhập tên bot điện thoại bên dưới, bật lên, Lưu cài đặt, bấm “Gửi thử”. Sau đó sửa từng tài khoản: chọn “Đăng bằng: Điện thoại Android”.</li></ol>`)}
+      ${row("Đăng bằng điện thoại", "Bật thì các tài khoản chọn “Điện thoại Android” sẽ được gửi video sang điện thoại khi tới giờ vàng.", sw("phOn", o.phone.enabled, "Bật"))}
+      ${row("Tên bot của điện thoại", "Tên bot (không cần @) bạn tạo cho điện thoại, khác bot của máy tính.", `<div class="row"><input class="input" id="phBot" value="${h(o.phone.bot_username || "")}" placeholder="vd. AppTuViPhoneBot" style="max-width:260px"><button class="btn sm" id="phPing">${ic("send")}Gửi thử</button><button class="btn sm" id="phStats">${ic("refresh")}Đọc số liệu kênh</button></div><div class="help" id="phR"></div>`)}
+      ${row("Tình trạng điện thoại", "Điện thoại báo về mỗi 30 phút.", `<div id="phState">${phSt.last_seen ? `Liên lạc lần cuối ${h(fmtWhen(phSt.last_seen))}${phSt.queue != null ? ` · ${phSt.queue} video đang chờ` : ""}${phSt.paused ? " · <b>đang tạm dừng</b>" : ""}${phSt.ai_usd != null ? ` · AI tháng này ${(+phSt.ai_usd).toFixed(3).replace(".", ",")} USD` : ""}` : `<span class="muted">Chưa nhận được tin nào từ điện thoại.</span>`}</div>`)}
     </section>
     <section class="panel sec" id="s-ai"><div class="panel-h"><h2>AI viết lại câu chữ</h2><span class="sub">Không bắt buộc</span></div>
       ${row("Nhà cung cấp", "AI viết lại lời thoại cho đa dạng, đỡ bị coi là nội dung lặp. Ngày tháng và can chi vẫn do phần mềm tính.", `<select class="input" id="lProv"><option value="none">Không dùng</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic Claude</option></select>`)}
@@ -961,6 +976,21 @@ async function pageSettings(v) {
     catch (e) { gOut(false, e.message); }
     $("#gTest").disabled = false;
   };
+  const phOut = (ok, msg) => { $("#phR").innerHTML = ok ? `<span style="color:var(--jade);font-weight:600">${msg}</span>` : `<span style="color:var(--red);font-weight:600">Chưa được.</span> ${h(msg)}`; };
+  $("#phPing").onclick = async () => {
+    if ($("#saveBar").dataset.dirty) return toast("Hãy bấm Lưu cài đặt trước.", "err");
+    $("#phPing").disabled = true; $("#phR").textContent = "Đang gửi sang điện thoại...";
+    try {
+      const r = await api("/api/phone/ping", { method: "POST" });
+      r.ok ? phOut(true, `Đã gửi từ bot máy tính ${h(r.pc_bot)} (nhập tên này vào app điện thoại) kèm ${r.accounts.length} tài khoản đăng bằng điện thoại. Nếu điện thoại đang chạy, ô “Tình trạng” sẽ cập nhật trong vài giây.`) : phOut(false, r.error);
+      setTimeout(async () => { try { const p = await api("/api/phone/status"); if (p.state.last_seen) $("#phState").textContent = `Liên lạc lần cuối ${fmtWhen(p.state.last_seen)}${p.state.queue != null ? ` · ${p.state.queue} video đang chờ` : ""}`; } catch (_) {} }, 8000);
+    } catch (e) { phOut(false, e.message); }
+    $("#phPing").disabled = false;
+  };
+  $("#phStats").onclick = async () => {
+    try { const r = await api("/api/phone/stats", { method: "POST" }); r.ok ? phOut(true, "Đã nhờ điện thoại đọc số liệu các kênh. Mỗi kênh mất khoảng 30 giây.") : phOut(false, r.error); }
+    catch (e) { phOut(false, e.message); }
+  };
   $("#gPrev").onclick = async () => {
     const pre = $("#gPre"); pre.hidden = false; pre.textContent = "Đang dựng báo cáo...";
     try { const r = await api("/api/report/preview"); pre.textContent = r.text.replace(/<[^>]+>/g, ""); } catch (e) { pre.textContent = e.message; }
@@ -1029,6 +1059,7 @@ async function pageSettings(v) {
       trends: { enabled: $("#rOn").checked, queries: list($("#rQ").value) },
       agent: { enabled: $("#aOn").checked, script_model: agScript, trend_model: agTrend, web_search: $("#aWeb").checked, max_searches: +$("#aMax").value, trend_cache_hours: +$("#aCache").value, monthly_budget_usd: +$("#aBudget").value },
       telegram: { enabled: $("#gOn").checked, bot_token: $("#gTok").value.trim(), chat_id: $("#gChat").value.trim(), report_at: $("#gAt").value, refresh_stats: $("#gRef").checked, notify_errors: $("#gErr").checked, follower_goal: +$("#gGoal").value },
+      phone: { enabled: $("#phOn").checked, bot_username: $("#phBot").value.trim() },
       cta: { enabled: $("#cOn").checked, button: $("#cBtn").value.trim(), lines: $("#cLines").value.split("\n").map((x) => x.trim()).filter(Boolean) },
     };
     try { await api("/api/settings", { method: "PUT", body }); toast("Đã lưu cài đặt"); $("#saveBar").hidden = true; delete $("#saveBar").dataset.dirty; refreshStatus(); }

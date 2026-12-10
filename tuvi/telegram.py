@@ -7,18 +7,20 @@ log = logging.getLogger(__name__)
 
 API = "https://api.telegram.org/bot{token}/{method}"
 LIMIT = 4000  # Telegram nhận tối đa 4096 ký tự mỗi tin
+POLLING = False   # True khi PhoneWatcher đang đọc tin (getUpdates) -> find_chats dùng danh sách đã nhớ
+_RECENT = {}      # chat_id -> {id, name, type} của các tin vừa nhận
 
 
 class TelegramError(Exception):
     pass
 
 
-def _call(token, method, **params):
+def _call(token, method, _timeout=20, **params):
     token = str(token or "").strip()
     if not token:
         raise TelegramError("Chưa có mã bot Telegram (token). Lấy mã từ @BotFather rồi dán vào Cài đặt.")
     try:
-        r = requests.post(API.format(token=token, method=method), json=params, timeout=20)
+        r = requests.post(API.format(token=token, method=method), json=params, timeout=_timeout)
     except requests.RequestException as e:
         msg = str(e).replace(token, "***")  # không để lộ mã bot trong log
         raise TelegramError("Không kết nối được Telegram. Kiểm tra mạng (một số mạng chặn Telegram) rồi thử lại. "
@@ -68,15 +70,33 @@ def bot_name(token):
     return "@" + me.get("username", "") if me.get("username") else me.get("first_name", "")
 
 
+def _chat_of(u):
+    msg = u.get("message") or u.get("channel_post") or u.get("my_chat_member") or {}
+    c = msg.get("chat") or {}
+    if c.get("id") is None:
+        return None
+    if (msg.get("from") or {}).get("is_bot") and c.get("type") == "private":
+        return None  # tin của bot khác (điện thoại) không phải chat của người dùng
+    name = c.get("title") or " ".join(x for x in (c.get("first_name"), c.get("last_name")) if x) or c.get("username") or ""
+    return {"id": str(c["id"]), "name": name, "type": c.get("type", "")}
+
+
+def remember_chat(u):
+    c = _chat_of(u)
+    if c:
+        _RECENT.pop(c["id"], None)
+        _RECENT[c["id"]] = c
+
+
 def find_chats(token):
     """Các cuộc trò chuyện vừa nhắn cho bot (để người dùng khỏi phải tự tìm chat ID)."""
+    if POLLING:  # đang có luồng đọc tin cho điện thoại: dùng các chat nó đã thấy (gọi getUpdates lúc này sẽ xung đột)
+        return list(reversed(list(_RECENT.values())))
     seen, out = set(), []
     for u in reversed(_call(token, "getUpdates", limit=50) or []):
-        msg = u.get("message") or u.get("channel_post") or u.get("my_chat_member") or {}
-        c = msg.get("chat") or {}
-        if c.get("id") is None or c["id"] in seen:
+        c = _chat_of(u)
+        if not c or c["id"] in seen:
             continue
         seen.add(c["id"])
-        name = c.get("title") or " ".join(x for x in (c.get("first_name"), c.get("last_name")) if x) or c.get("username") or ""
-        out.append({"id": str(c["id"]), "name": name, "type": c.get("type", "")})
+        out.append(c)
     return out

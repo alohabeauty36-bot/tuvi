@@ -53,6 +53,23 @@ Mỗi tài khoản có:
 
 Danh sách tài khoản lưu trong `accounts.yaml`. API key AI lưu trong `data/secrets.json`. Cả hai đều đã được loại khỏi Git, không bị đẩy lên GitHub.
 
+### Đăng bằng điện thoại Android (tự động hoàn toàn)
+
+Thay vì mở Chrome trên máy tính, một tài khoản có thể **đăng bằng app TikTok trên điện thoại Android**. Máy tính vẫn làm video. Tới giờ vàng, máy tính gửi video qua Telegram sang app **AppTuVi Phone**, app tự bấm đăng trong TikTok, rồi báo kết quả và số follower về máy tính. Có lỗi (captcha, bị đăng xuất, không tìm thấy nút) thì app nhắn bạn trên Telegram kèm ảnh chụp màn hình.
+
+Cài một lần:
+1. Cài bot Telegram của máy tính (Cài đặt > Báo cáo Telegram).
+2. Trong **@BotFather**: tạo thêm 1 bot MỚI cho điện thoại (`/newbot`). Vào `/mybots` → chọn từng bot → **Bot Settings** → bật **Bot-to-Bot Communication** cho **cả hai** bot.
+3. Trên điện thoại (Android 10 trở lên), tải và cài **[AppTuViPhone.apk](https://github.com/alohabeauty36-bot/tuvi/releases/download/android-latest/AppTuViPhone.apk)** (cho phép "Cài ứng dụng không rõ nguồn gốc").
+4. Mở app: dán mã bot điện thoại, tên bot máy tính, (tùy chọn) API key Claude → **Lưu**. Bấm **Mở cài đặt Trợ năng**, bật "AppTuVi tự đăng TikTok". Android 13 trở lên có thể báo "Cài đặt bị hạn chế": vào Cài đặt > Ứng dụng > AppTuVi Phone > dấu ⋮ > Cho phép cài đặt bị hạn chế, rồi bật lại. Bấm **Cho chạy nền không bị tắt**.
+5. Mở bot điện thoại trong Telegram, gửi `/start <mã ghép đôi>` (mã hiện trong app). Từ giờ lỗi sẽ được nhắn về đây.
+6. Trong app TikTok trên điện thoại: đăng nhập các tài khoản (TikTok cho thêm nhiều tài khoản và chuyển qua lại), **tự đăng tay 1 video** để TikTok xin xong các quyền (ảnh, máy ảnh, micro).
+7. Trên máy tính: Cài đặt > Điện thoại Android: nhập tên bot điện thoại, bật, Lưu, bấm **Gửi thử**. Sửa từng tài khoản: **Đăng bằng: Điện thoại Android**, ô Tên kênh điền đúng `@tenkenh`.
+
+Để điện thoại chạy ổn: **cắm sạc**, bật Wi-Fi/4G, đặt khóa màn hình là **Không có** (hoặc Vuốt), bật "Không khóa màn hình khi sạc" trong Tùy chọn nhà phát triển nếu được. Gửi `/status`, `/queue`, `/pause`, `/resume`, `/retry`, `/stats` cho bot điện thoại để điều khiển, hoặc nhắn tự do để AI trả lời.
+
+Lưu ý: điện thoại luôn **đăng luôn** (không lưu nháp). Tự bấm trong app TikTok cũng là tự động hóa, có rủi ro bị TikTok hạn chế hoặc khóa như cách đăng bằng Chrome. Để nhiều tài khoản trên cùng một điện thoại thì TikTok dễ biết chúng cùng một chủ. App **không bao giờ tự giải captcha**: gặp captcha thì nhắn bạn và chờ 15 phút cho bạn tự kéo.
+
 ### Lệnh nâng cao (không bắt buộc)
 
 Vẫn dùng được bằng dòng lệnh. Mở cửa sổ lệnh trong thư mục, gõ `.venv\Scripts\activate`, rồi:
@@ -123,6 +140,8 @@ AppTuVi/
   tuvi/audio.py       VieNeu-TTS, nhạc nền, trộn âm
   tuvi/thay.py        dựng hình kiểu "Thầy tử vi" (nhân vật, nhép miệng, phụ đề)
   tuvi/render.py      dựng hình kiểu "cosmic"
+  tuvi/phone.py       gửi video sang điện thoại Android qua Telegram, nhận kết quả + số liệu
+  android/            mã nguồn app Android AppTuVi Phone (GitHub tự build ra file APK)
   tuvi/composer.py    ghép video
   tuvi/tiktok.py      đăng TikTok
   tuvi/store.py       hàng đợi (SQLite)

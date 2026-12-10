@@ -320,7 +320,7 @@ def save_cfg(cfg):
 
 
 ACCOUNT_KEYS = ["name", "enabled", "channel_name", "proxy", "golden_hours", "content", "tuoi_count", "voice",
-                "style", "mode", "cta"]
+                "style", "mode", "cta", "device"]
 
 
 def load_accounts_raw():
@@ -358,7 +358,10 @@ def voice_presets(mode="v3turbo"):
 
 # ------------------------------------------------------------------ đăng
 def post_row(cfg, st, row, acc):
-    from . import tiktok
+    from . import phone, tiktok
+    if phone.is_phone(acc):  # tài khoản đăng bằng điện thoại: gửi video sang app Android qua Telegram
+        ok, _msg = phone.send_job(cfg, st, row, acc)
+        return ok
     if not Path(row["path"]).exists():
         st.mark(row["id"], "failed", "Không thấy file video")
         return False
@@ -462,7 +465,7 @@ def tick(cfg, st, now=None):
             if now > slot + window:
                 st.mark_slot(dkey, h, "missed", account=acc["name"])
             elif now >= slot:
-                if account_busy(acc["name"]):
+                if account_busy(acc["name"]) and acc.get("device") != "phone":
                     continue  # bạn đang mở Chrome của tài khoản này -> chờ đóng rồi đăng (nếu còn trong khung giờ)
                 row = st.next_ready(now, acc["name"])
                 if not row:
@@ -473,7 +476,8 @@ def tick(cfg, st, now=None):
                 else:
                     log.info("[%s] Giờ vàng %s: đăng '%s'", acc["name"], h, row["title"])
                     ok = post_row(cfg, st, row, acc)
-                    st.mark_slot(dkey, h, "posted" if ok else "failed", row["id"], account=acc["name"])
+                    done = ("sent" if acc.get("device") == "phone" else "posted") if ok else "failed"
+                    st.mark_slot(dkey, h, done, row["id"], account=acc["name"])
                     time.sleep(5)
 
 

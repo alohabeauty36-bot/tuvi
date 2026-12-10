@@ -77,3 +77,8 @@ telegram:                           # Báo cáo công việc hằng ngày qua bo
   refresh_stats: true               # mở Chrome ẩn lấy số follower mới của từng kênh trước khi gửi
   notify_errors: true               # đăng video lỗi thì nhắn ngay
   follower_goal: 1000               # mục tiêu follower mỗi kênh (để báo tiến độ)
+
+phone:                              # Điện thoại Android tự đăng TikTok (app AppTuVi Phone, xem thư mục android/)
+  enabled: false
+  bot_username: ""                  # tên bot Telegram của điện thoại (không có @). Bot máy tính = bot ở mục telegram
+  result_timeout_hours: 3           # quá số giờ này điện thoại chưa báo kết quả thì coi là lỗi

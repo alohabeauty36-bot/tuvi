@@ -158,6 +158,7 @@ a.stat:hover { background: #FBFAFD; }
 .pin .tm { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; line-height: 1; }
 .pin.posted .mk { background: var(--jade); border-color: var(--jade); }
 .pin.failed .mk { background: var(--red); border-color: var(--red); }
+.pin.sent .mk { background: var(--gold); border-color: var(--gold); }
 .pin.due .mk { background: var(--gold); animation: pulse 1.6s ease-in-out infinite; }
 .pin.missed .mk, .pin.empty .mk, .pin.off .mk, .pin.skipped .mk { border-color: #BDB6C8; background: var(--grey-soft); }
 .pin.planned.novideo .mk { border-style: dashed; }

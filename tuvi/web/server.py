@@ -20,7 +20,7 @@ from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import accounts as accounts_mod, agent, core, llm, report, scriptgen, telegram, trends, updater
+from .. import accounts as accounts_mod, agent, core, llm, phone, report, scriptgen, telegram, trends, updater
 from ..knowledge import ANIMAL, CHI, EMOJI, HOURS, day_info, lunar_month_name
 from ..scriptgen import lunar_day_word
 
@@ -289,8 +289,8 @@ def account_public(a, c=None):
         "proxy_server": a["proxy_cfg"]["server"] if a["proxy_cfg"] else "",
         "golden_hours": a["golden_hours"], "content": a["content"], "tuoi_count": a.get("tuoi_count", 0),
         "voice": a.get("voice", ""), "style": a.get("style", "thay"), "mode": a.get("mode", "post"),
-        "cta": a.get("cta") or [],
-        "logged_in": core.is_logged_in(a), "login_state": s.get("login"), "last_post": s.get("last_post"),
+        "cta": a.get("cta") or [], "device": a.get("device") or "pc",
+        "logged_in": a.get("device") == "phone" or core.is_logged_in(a), "login_state": s.get("login"), "last_post": s.get("last_post"),
         "chrome_open": a["name"] in OPEN_PROFILES and OPEN_PROFILES[a["name"]].status == "running",
         "busy": core.account_busy(a["name"]),
         "proxy_check": s.get("proxy_check"),
@@ -422,7 +422,8 @@ def _validate_account(a):
             "tuoi_count": max(0, min(6, int(a.get("tuoi_count") or 0))), "voice": str(a.get("voice") or ""),
             "style": a.get("style") if a.get("style") in ("thay", "cosmic") else "thay",
             "mode": a.get("mode") if a.get("mode") in ("post", "draft") else "draft",
-            "cta": _cta_lines(a.get("cta"))}
+            "cta": _cta_lines(a.get("cta")),
+            "device": "phone" if a.get("device") == "phone" else "pc"}
 
 
 def _cta_lines(v):
@@ -516,7 +517,7 @@ def api_account_profile(name: str):
 @app.post("/api/accounts-profile")
 def api_accounts_profile_all():
     """Cập nhật thông tin kênh cho mọi tài khoản đã đăng nhập (lần lượt từng tài khoản)."""
-    accs = [a for a in core.get_accounts(cfg()) if core.is_logged_in(a)]
+    accs = [a for a in core.get_accounts(cfg()) if a.get("device") != "phone" and core.is_logged_in(a)]
     if not accs:
         raise HTTPException(400, "Chưa có tài khoản nào đăng nhập TikTok.")
 
@@ -766,7 +767,8 @@ def api_settings():
     tg = report.settings(c)
     tok = str(tg.get("bot_token") or "")
     c["telegram"] = {**tg, "bot_token": ("•" * 8 + tok[-4:]) if tok else ""}
-    return {"settings": c, "report_last": core.load_state().get("report_last"), "voices": core.voice_presets((c.get("tts", {}) or {}).get("mode", "v3turbo")),
+    c["phone"] = phone.settings(c)
+    return {"settings": c, "report_last": core.load_state().get("report_last"), "phone_state": core.load_state().get("phone") or {}, "voices": core.voice_presets((c.get("tts", {}) or {}).get("mode", "v3turbo")),
             "llm_models": llm.CLAUDE_MODELS, "agent": agent.settings(c), "agent_usage": agent.usage_summary(),
             "agent_script_models": agent.SCRIPT_MODELS, "agent_trend_models": agent.TREND_MODELS}
 
@@ -786,7 +788,7 @@ def api_llm_test(p: dict = Body(...)):
 @app.put("/api/settings")
 def api_settings_save(new: dict = Body(...)):
     c = cfg()
-    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "agent", "storage", "telegram"):
+    for sec in ("video", "tts", "llm", "trends", "schedule", "tiktok", "cta", "agent", "storage", "telegram", "phone"):
         if isinstance(new.get(sec), dict):
             c.setdefault(sec, {}).update(new[sec])
     if isinstance(new.get("cta"), dict):
@@ -828,6 +830,14 @@ def api_settings_save(new: dict = Body(...)):
             tg[k] = bool(tg.get(k))
         if tg["enabled"] and not (tg["bot_token"] and tg["chat_id"]):
             raise HTTPException(400, "Muốn bật báo cáo Telegram, hãy dán mã bot và chat ID trước.")
+    if isinstance(new.get("phone"), dict):
+        ph = c["phone"]
+        ph["enabled"] = bool(ph.get("enabled"))
+        ph["bot_username"] = str(ph.get("bot_username") or "").strip().lstrip("@")
+        if ph["enabled"] and not ph["bot_username"]:
+            raise HTTPException(400, "Muốn đăng bằng điện thoại, hãy nhập tên bot của điện thoại.")
+        if ph["enabled"] and not report.settings(c).get("bot_token"):
+            raise HTTPException(400, "Đăng bằng điện thoại cần mã bot Telegram của máy tính (mục Báo cáo Telegram).")
     if "channel_name" in new:
         c["channel_name"] = str(new["channel_name"])
     k = (new.get("llm") or {}).get("api_key")
@@ -871,6 +881,42 @@ def api_tg_test(p: dict = Body(default={})):
         return {"ok": True, "bot": telegram.bot_name(tok)}
     except telegram.TelegramError as e:
         return {"ok": False, "error": str(e)}
+
+
+@app.post("/api/phone/ping")
+def api_phone_ping():
+    """Gửi thử sang điện thoại: danh sách tài khoản đăng bằng điện thoại + lời hỏi thăm."""
+    c = cfg()
+    if not phone.ready(c):
+        return {"ok": False, "error": "Hãy bật “Đăng bằng điện thoại”, nhập tên bot điện thoại và mã bot máy tính, rồi Lưu cài đặt."}
+    try:
+        accs = phone.ping(c)
+        return {"ok": True, "accounts": accs, "pc_bot": telegram.bot_name(phone.token(c)),
+                "phone": core.load_state().get("phone") or {}}
+    except telegram.TelegramError as e:
+        msg = str(e)
+        if "bot" in msg.lower() and ("can't" in msg.lower() or "forbidden" in msg.lower() or "not found" in msg.lower()):
+            msg += " Kiểm tra tên bot điện thoại và bật Bot-to-Bot Communication cho cả 2 bot trong @BotFather."
+        return {"ok": False, "error": msg}
+
+
+@app.post("/api/phone/stats")
+def api_phone_stats():
+    c = cfg()
+    if not phone.ready(c):
+        return {"ok": False, "error": "Chưa cài đăng bằng điện thoại."}
+    try:
+        phone.request_stats(c)
+        return {"ok": True}
+    except telegram.TelegramError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@app.get("/api/phone/status")
+def api_phone_status():
+    c = cfg()
+    return {"ready": phone.ready(c), "state": core.load_state().get("phone") or {},
+            "waiting": len(core.load_state().get("phone_sent") or {}), "watcher_error": phone.WATCHER.last_error}
 
 
 @app.post("/api/telegram/report")
@@ -1133,6 +1179,7 @@ def main():
     threading.Thread(target=UPD.loop, daemon=True, name="updater").start()
     threading.Thread(target=cleanup_loop, daemon=True, name="cleanup").start()
     threading.Thread(target=REPORTER.loop, daemon=True, name="telegram-report").start()
+    threading.Thread(target=phone.WATCHER.loop, daemon=True, name="phone-telegram").start()
     for noisy in ("uvicorn.access",):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     if a.auto or core.load_state().get("autorun"):

@@ -115,8 +115,8 @@ def refresh_all(cfg):
     from . import core
     errs = []
     for acc in core.get_accounts(cfg):
-        if not acc["enabled"] or not core.is_logged_in(acc):
-            continue
+        if not acc["enabled"] or acc.get("device") == "phone" or not core.is_logged_in(acc):
+            continue  # kênh đăng bằng điện thoại: điện thoại tự gửi số liệu về
         if core.account_busy(acc["name"]):
             errs.append(f"{acc['name']}: Chrome đang bận, dùng số liệu cũ")
             continue
@@ -134,7 +134,7 @@ def refresh_all(cfg):
 
 # ------------------------------------------------------------------ dựng báo cáo
 WD = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
-SLOT_TXT = {"posted": "đã đăng", "failed": "lỗi", "missed": "bỏ lỡ", "empty": "không có video", "skipped": "đang tắt đăng"}
+SLOT_TXT = {"posted": "đã đăng", "sent": "đã gửi sang điện thoại", "failed": "lỗi", "missed": "bỏ lỡ", "empty": "không có video", "skipped": "đang tắt đăng"}
 
 
 def _n(v):
